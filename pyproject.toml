@@ -1,0 +1,27 @@
+[project]
+name = "mxlot"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["mxlot-cli"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/mxlot_cli", "packages/mxlot_core"]
+
+[tool.uv.sources]
+mxlot-cli = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=1.5",
+    "testcontainers[postgres]>=4.14",
+    "ruff>=0.11",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"

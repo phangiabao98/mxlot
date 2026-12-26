@@ -4,9 +4,9 @@
 
 [Open the standalone HTML diagram](agent-runtime.html) or return to the [system architecture](architecture.md).
 
-**Status.** The runtime design and configuration format are decided. Implementation has not started.
+**Status.** The [fixture-backed Codex workflow](../apps/mxlot_cli/README.md) is implemented. The remaining roles, plugin bindings, and Claude adapter are planned.
 
-See the [core and app design](mxlot-core/design.md) and [PostgreSQL ERD](mxlot-core/erd.md) for the proposed first milestone.
+See the [core and app design](mxlot-core/design.md) and [PostgreSQL ERD](mxlot-core/erd.md) for the first milestone.
 
 ## Keep the workflow independent of the harness
 
@@ -27,15 +27,20 @@ Keep settings in the repository, tasks in the workspace, and secrets in the depl
 ```text
 config/
   runtime.yaml                      # role → harness profile
-  agents/<role>.yaml                # instructions, skills, plugins, permissions, delegation
+  agents/<role>.yaml                # instruction path, skills, plugins, permissions, delegation
+  agents/<role>.md                  # role instructions
   plugins/<plugin-id>.yaml          # tool bundle and optional harness-specific bindings
   harnesses/codex.yaml              # Codex model and adapter-specific settings
   harnesses/claude.yaml             # future: Claude model and adapter-specific settings
-agents/<role>/instructions.md       # portable role instructions
 skills/<skill-id>/SKILL.md           # reusable guidance selected by role
-contracts/handoffs/*.schema.json    # internal request and result shapes
+packages/mxlot_core/src/mxlot_core/contracts/handoffs/*.schema.json
+packages/mxlot_core/src/mxlot_core/fixtures/
+apps/mxlot_cli/examples/request.json
 workspace/                         # guidance, data, and per-run handoffs
 ```
+
+Each role's YAML file points to its Markdown instructions using a path relative to the repository root.
+The `mxlot_core` package ships the JSON schemas and the synthetic snapshot, forecast, and research sources used by the demo. The CLI example supplies the Portfolio request.
 
 ### Change the model for one agent
 

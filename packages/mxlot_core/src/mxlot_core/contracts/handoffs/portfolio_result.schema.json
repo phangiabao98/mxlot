@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "oneOf": [
+    {
+      "required": ["kind", "recommendation", "reason", "evidence"],
+      "properties": {
+        "kind": {"const": "recommendation"},
+        "recommendation": {"type": "string", "pattern": "\\S"},
+        "reason": {"type": "string", "pattern": "\\S"},
+        "evidence": {
+          "type": "object",
+          "required": ["forecast", "research"],
+          "properties": {
+            "forecast": {"type": "string", "pattern": "\\S"},
+            "research": {"type": "string", "pattern": "\\S"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": {"const": "abstention"},
+        "reason": {"type": "string", "pattern": "\\S"}
+      },
+      "additionalProperties": false
+    }
+  ]
+}
