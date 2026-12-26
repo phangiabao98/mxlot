@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mxlot architecture</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172c30;
+      background: #f4f6f3;
+      --muted: #4d6366;
+      --line: #cbd7d3;
+      --agent: #e7f2ee;
+      --agent-ink: #155c4c;
+      --workspace: #eef0fa;
+      --workspace-ink: #424c86;
+      --control: #fbf2df;
+      --control-ink: #704813;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1320px; margin: auto; padding: 30px 28px; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); font-weight: 720; letter-spacing: -.055em; line-height: 1.05; }
+    h2 { font-size: 1.2rem; letter-spacing: -.025em; }
+    h3 { font-size: .94rem; }
+    p { line-height: 1.45; }
+    code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+    .intro { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 22px; }
+    .intro p { font-size: .88rem; color: var(--muted); margin-top: 6px; }
+    .key { flex: none; color: var(--muted); font-size: .8rem; }
+    .map { display: grid; grid-template-columns: minmax(0, 2.45fr) minmax(0, 1fr); gap: 14px; }
+    .left { min-width: 0; }
+    .zone { border: 1px solid var(--line); border-radius: 16px; padding: 16px; }
+    .zone-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 5px 10px; margin-bottom: 12px; }
+    .zone-title span { color: var(--muted); font-size: .8rem; }
+    .agents { background: var(--agent); border-color: #accbc0; }
+    .workspace { background: var(--workspace); border-color: #bec5e0; }
+    .control { background: var(--control); border-color: #dec8a1; }
+    .agents h2 { color: var(--agent-ink); }
+    .workspace h2 { color: var(--workspace-ink); }
+    .control h2 { color: var(--control-ink); }
+    .agent-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 10px 11px; min-width: 0; }
+    .card p { font-size: .8rem; color: var(--muted); margin-top: 3px; }
+    .agent { border-color: #bfd6cd; }
+    .agent b, .role { color: var(--agent-ink); }
+    .connector { padding: 4px 0; text-align: center; font-size: .8rem; font-weight: 650; color: var(--workspace-ink); }
+    .files { display: grid; grid-template-columns: 1.55fr 1fr; gap: 8px; }
+    .files .card { border-color: #d1d5e7; }
+    .files h3 { color: var(--workspace-ink); margin-bottom: 5px; }
+    .files ul { margin: 0; padding: 0; list-style: none; }
+    .files li { display: flex; flex-wrap: wrap; gap: 1px 9px; justify-content: space-between; padding: 4px 0; font-size: .8rem; }
+    .files li + li { border-top: 1px solid #e6e8f1; }
+    .files li span { color: var(--muted); }
+    .handoff-list { list-style: none; padding: 0; margin: 0; }
+    .handoffs { margin-top: 13px; }
+    .handoffs h3 { margin-bottom: 6px; }
+    .handoff { display: grid; grid-template-columns: 74px minmax(0, 1fr) 74px; gap: 7px; align-items: center; padding: 5px 7px; font-size: .8rem; }
+    .handoff + .handoff { border-top: 1px solid #d5dbef; }
+    .handoff .role { font-weight: 650; overflow-wrap: anywhere; }
+    .handoff .role:last-child { text-align: right; }
+    .message { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; color: var(--workspace-ink); }
+    .message code { background: #fff; padding: 3px 6px; border: 1px solid #d5dbef; border-radius: 6px; text-align: center; }
+    .note { color: var(--muted); font-size: .77rem; margin-top: 8px; }
+    .control .card { border-color: #e0d0b2; }
+    .gate { color: var(--control-ink); text-align: center; padding: 4px 0; font-size: .77rem; font-weight: 650; }
+    .approval { background: #fff2d2; }
+    .evidence { margin: 5px 0 0; padding-left: 16px; color: var(--muted); font-size: .78rem; line-height: 1.45; }
+    .control .broker { background: #f0f6f3; border-color: #accbc0; }
+    .route { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--control-ink); font-size: .88rem; }
+    .stop { border-top: 1px solid #dec8a1; margin-top: 12px; padding-top: 10px; font-size: .8rem; color: var(--control-ink); }
+    .systems { grid-column: 1 / -1; background: #eef2ef; }
+    .system-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+
+    @media (max-width: 820px) {
+      main { padding: 22px 16px; }
+      .map { grid-template-columns: minmax(0, 1fr); }
+      .agent-row, .system-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 540px) {
+      .intro { flex-direction: column; align-items: start; }
+      .agent-row, .files { grid-template-columns: minmax(0, 1fr); }
+      .zone { padding: 12px; }
+      .handoff { grid-template-columns: 52px minmax(0, 1fr) 52px; padding-inline: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="intro">
+      <div>
+        <h1>mxlot architecture</h1>
+        <p>Commodity forecasts, portfolio decisions, and human-approved orders.</p>
+      </div>
+      <span class="key">Design draft · Live orders via HCT</span>
+    </header>
+
+    <div class="map">
+      <div class="left">
+        <section class="zone agents" aria-labelledby="agents-title">
+          <header class="zone-title">
+            <h2 id="agents-title">Agent runtime</h2>
+            <span>No order credentials</span>
+          </header>
+          <div class="agent-row">
+            <article class="card agent">
+              <h3><b>Data</b> · Market Data Agent</h3>
+              <p>Fetch, validate, publish.</p>
+            </article>
+            <article class="card agent">
+              <h3><b>ML</b> · Machine Learning Agent</h3>
+              <p>Train, select checkpoints, forecast.</p>
+            </article>
+            <article class="card agent">
+              <h3><b>Research</b> · Market Research Agent</h3>
+              <p>Read web sources on Portfolio's request.</p>
+            </article>
+            <article class="card agent">
+              <h3><b>Portfolio</b> · Portfolio Manager Agent</h3>
+              <p>Request forecasts and research. Propose a target.</p>
+            </article>
+          </div>
+        </section>
+
+        <p class="connector"><span aria-hidden="true">↕</span> Scoped reads and writes</p>
+
+        <section class="zone workspace" aria-labelledby="workspace-title">
+          <header class="zone-title">
+            <h2 id="workspace-title"><code>workspace/</code></h2>
+            <span>Shared filesystem with per-role access</span>
+          </header>
+          <div class="files">
+            <article class="card">
+              <h3><code>guidance/</code> · Versioned inputs</h3>
+              <ul>
+                <li><code>investment-philosophy.md</code><span>ML + Portfolio</span></li>
+                <li><code>model-selection-handbook.md</code><span>ML only</span></li>
+                <li><code>risk-limits.yaml</code><span>Risk engine only</span></li>
+              </ul>
+            </article>
+            <article class="card">
+              <h3><code>market/&lt;snapshot-id&gt;/</code></h3>
+              <ul>
+                <li><code>*.parquet</code><span>Market data</span></li>
+                <li><code>manifest.json</code><span>Lineage and coverage</span></li>
+              </ul>
+              <p>Data publishes. ML reads.</p>
+            </article>
+          </div>
+
+          <section class="handoffs" aria-labelledby="handoffs-title">
+            <h3 id="handoffs-title"><code>handoffs/&lt;run-id&gt;/&lt;request-id&gt;/</code></h3>
+            <ul class="handoff-list" aria-label="File handoffs in sender, file, recipient order">
+              <li class="handoff"><span class="role">ML</span><span class="message"><code>dataset-request.json</code><span aria-hidden="true">→</span></span><span class="role">Data</span></li>
+              <li class="handoff"><span class="role">Data</span><span class="message"><code>dataset-result.json</code><span aria-hidden="true">→</span></span><span class="role">ML</span></li>
+              <li class="handoff"><span class="role">Portfolio</span><span class="message"><code>forecast-request.json</code><span aria-hidden="true">→</span></span><span class="role">ML</span></li>
+              <li class="handoff"><span class="role">ML</span><span class="message"><code>forecast-result.json</code><span aria-hidden="true">→</span></span><span class="role">Portfolio</span></li>
+              <li class="handoff"><span class="role">Portfolio</span><span class="message"><code>research-request.json</code><span aria-hidden="true">→</span></span><span class="role">Research</span></li>
+              <li class="handoff"><span class="role">Research</span><span class="message"><code>research-result.json</code><span aria-hidden="true">→</span></span><span class="role">Portfolio</span></li>
+            </ul>
+            <p class="note">Each sender owns its files. The runner validates payloads and records status in PostgreSQL.</p>
+          </section>
+        </section>
+      </div>
+
+      <section class="zone control" aria-labelledby="control-title">
+        <header class="zone-title">
+          <h2 id="control-title">Decision &amp; execution</h2>
+          <span>Separate from the agents</span>
+        </header>
+        <article class="card">
+          <h3>Portfolio proposal</h3>
+          <p>Forecast + research + account state → target lots.</p>
+        </article>
+        <p class="gate" aria-hidden="true">↓</p>
+        <article class="card">
+          <h3>Risk engine</h3>
+          <p>Exposure, margin, stress, and freshness.</p>
+        </article>
+        <p class="gate"><span aria-hidden="true">↓</span> If risk passes</p>
+        <article class="card">
+          <h3>Save decision in PostgreSQL</h3>
+          <ul class="evidence">
+            <li>Rationale, exact order, and risk result.</li>
+            <li>ML request/result IDs and model version.</li>
+            <li>Research request/result IDs, source URLs, and timestamps.</li>
+          </ul>
+        </article>
+        <p class="gate"><span aria-hidden="true">↓</span> After the record is saved</p>
+        <article class="card approval">
+          <h3>Human approval</h3>
+          <p>Review evidence and approve one decision revision.</p>
+        </article>
+        <p class="gate"><span aria-hidden="true">↓</span> If approved</p>
+        <article class="card">
+          <h3>Execution worker</h3>
+          <p>Recheck risk. Submit only the approved order.</p>
+        </article>
+        <p class="gate"><span aria-hidden="true">↓</span> If recheck passes</p>
+        <article class="card broker">
+          <h3 class="route">HCT broker adapter <span aria-hidden="true">→</span> HCT <span aria-hidden="true">→</span> MXV</h3>
+          <p>Send live orders. Sync positions, order status, and fills back to PostgreSQL.</p>
+        </article>
+        <p class="stop">Failed checks or expired approval stop the order.</p>
+      </section>
+
+      <section class="zone systems" aria-labelledby="systems-title">
+        <header class="zone-title"><h2 id="systems-title">Independent systems</h2></header>
+        <div class="system-row">
+          <article class="card"><h3>Market feeds</h3><p>Provider data → Data Agent.</p></article>
+          <article class="card"><h3>MLflow</h3><p>ML ↔ runs, metrics, and checkpoints.</p></article>
+          <article class="card"><h3>PostgreSQL</h3><p>Runner ↔ workflow, decisions, and orders.</p></article>
+          <article class="card"><h3>Public web</h3><p>News and primary releases → Research Agent.</p></article>
+        </div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

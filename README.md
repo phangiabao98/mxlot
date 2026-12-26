@@ -1,2 +1,29 @@
 # mxlot
-mxlot is an end-to-end AI solution for commodity trading on the Mercantile Exchange of Vietnam (MXV). It combines machine learning models and AI agents to forecast commodity price movements and support portfolio and risk management.
+
+mxlot is a decision-support system for commodity trading on the Mercantile Exchange of Vietnam (MXV). It combines next-session price forecasts with portfolio and risk checks to recommend whether to hold, open, resize, or close a position.
+
+**Status.** The architecture is documented. The runtime and live HCT integration are not implemented yet.
+
+## Architecture
+
+- **Market Data Agent** validates and publishes market snapshots.
+- **Machine Learning Agent** develops models under `apps/mx_models`, loads the model selection handbook, compares MLflow runs, and produces forecasts with a pinned checkpoint.
+- **Market Research Agent** reads public sources at the Portfolio Manager's request and returns findings with citations.
+- **Portfolio Manager Agent** combines forecasts, research, the investment philosophy, and reconciled positions into trade decisions. Only the ML and Portfolio agents load the philosophy.
+
+The shared workspace holds data, versioned guidance, and agent handoff files. PostgreSQL owns workflow and order state. MLflow tracks training results and model checkpoints. The Python `mxlot_runner` routes agent tasks through a common harness interface, starting with Codex.
+
+Before requesting approval, mxlot saves the decision rationale and its evidence. A separate worker rechecks risk, then sends only the approved order through HCT to MXV.
+
+- [Architecture diagram](docs/how-it-works.md) shows the system boundaries, shared workspace, and agent handoffs.
+- [Agent runtime diagram](docs/agent-runtime.md) shows Codex-first execution and how to add other harnesses.
+
+## Development workflow
+
+mxlot follows **spec-driven design**: define the expected behavior, interfaces, and acceptance criteria before implementation, then verify the result against that specification. See [GitHub Spec Kit](https://github.github.com/spec-kit/) for a reference on spec-driven development.
+
+We use [pstack for Codex](https://github.com/HustleCoding/pstack-codex) for development workflows such as planning, review, and verification. It is a contributor tool, not an mxlot runtime dependency.
+
+## License
+
+[Apache License 2.0](LICENSE).

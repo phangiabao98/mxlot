@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mxlot agent runtime</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172c30;
+      background: #f4f6f3;
+      --muted: #4d6366;
+      --runtime: #e7f2ee;
+      --runtime-ink: #155c4c;
+      --adapter: #eef0fa;
+      --adapter-ink: #424c86;
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1320px; margin: auto; padding: 30px 28px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.055em; line-height: 1.05; }
+    h2 { font-size: 1.2rem; letter-spacing: -.025em; }
+    h3 { font-size: .94rem; }
+    p { line-height: 1.45; }
+    a { color: var(--runtime-ink); text-underline-offset: 3px; }
+    code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+    .intro { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 22px; }
+    .intro p, .intro a { font-size: .88rem; }
+    .intro p { color: var(--muted); margin-top: 6px; }
+    .intro a { flex: none; }
+    .map { display: grid; grid-template-columns: minmax(0, 1.85fr) minmax(0, 1fr); gap: 14px; }
+    .zone { min-width: 0; border: 1px solid #cbd7d3; border-radius: 16px; padding: 16px; }
+    .zone h2 { margin-bottom: 12px; }
+    .runtime { background: var(--runtime); border-color: #accbc0; }
+    .runtime h2 { color: var(--runtime-ink); }
+    .adapters, .contract { background: var(--adapter); border-color: #bec5e0; }
+    .adapters h2, .contract strong { color: var(--adapter-ink); }
+    .card { min-width: 0; border: 1px solid #cbd7d3; background: #fff; border-radius: 10px; padding: 10px 11px; }
+    .card p, .rule { color: var(--muted); font-size: .82rem; margin-top: 3px; }
+    .roles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+    .roles .card { border-color: #bfd6cd; }
+    .roles h3 { color: var(--runtime-ink); }
+    .gate { padding: 6px 0; color: var(--runtime-ink); font-size: .8rem; font-weight: 650; text-align: center; }
+    .contract { padding: 9px 11px; border: 1px solid #bec5e0; border-radius: 10px; font-size: .8rem; }
+    .contract + .card { margin-top: 8px; }
+    .adapters .card { border-color: #d1d5e7; }
+    .adapters .card + .card { margin-top: 8px; }
+    .adapters .selected { border-color: #858fbe; background: #f8f9ff; }
+    .adapters .planned { border-style: dashed; }
+    .adapter-title { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+    .tag { font-size: .74rem; font-weight: 650; color: var(--adapter-ink); }
+    .rule { margin-top: 10px; }
+    .connections { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; background: #edf2ef; }
+    .connections h2 { grid-column: 1 / -1; margin-bottom: 2px; }
+    .execution { grid-column: 1 / -1; background: #fbf2df; border-color: #dec8a1; }
+    .execution h2 { color: #704813; margin-bottom: 5px; }
+    .execution p { font-size: .85rem; }
+
+    @media (max-width: 820px) {
+      main { padding: 22px 16px; }
+      .map, .connections { grid-template-columns: minmax(0, 1fr); }
+    }
+
+    @media (max-width: 540px) {
+      .intro { flex-direction: column; align-items: start; }
+      .zone { padding: 12px; }
+      .roles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header class="intro">
+      <div>
+        <h1>Agent runtime</h1>
+        <p>The Python runner defines roles and run state. Each harness runs an agent task.</p>
+      </div>
+      <a href="architecture.html">System architecture</a>
+    </header>
+
+    <div class="map">
+      <section class="zone runtime" aria-labelledby="runtime-title">
+        <h2 id="runtime-title"><code>mxlot_runner</code> · Workflow runner</h2>
+        <div class="roles" aria-label="Agent roles and their primary capabilities">
+          <article class="card"><h3>Data</h3><p>Ingestion jobs</p></article>
+          <article class="card"><h3>ML</h3><p>Training and inference jobs</p></article>
+          <article class="card"><h3>Research</h3><p>Public web tools</p></article>
+          <article class="card"><h3>Portfolio</h3><p>User entry via runner</p></article>
+        </div>
+        <p class="gate"><span aria-hidden="true">↓</span> Resolve role and pin configuration</p>
+        <article class="card">
+          <h3>Prepare one task attempt</h3>
+          <p>Attach scoped inputs and tools. Portfolio's request tools queue tasks in separate agent sessions.</p>
+        </article>
+        <p class="gate"><span aria-hidden="true">↔</span> Call the configured adapter</p>
+        <p class="contract"><strong>Harness port.</strong> Task + scope → run events + result or failure.</p>
+        <article class="card">
+          <h3>Validate and publish</h3>
+          <p>Accept a result only for the active attempt. Publish the handoff and record the evidence and run status.</p>
+        </article>
+      </section>
+
+      <section class="zone adapters" aria-labelledby="adapters-title">
+        <h2 id="adapters-title">Harness adapters</h2>
+        <article class="card selected">
+          <div class="adapter-title"><h3>Codex Python SDK</h3><span class="tag">First-class · Default</span></div>
+          <p>First adapter for all four roles. Use native Codex threads and streamed task events.</p>
+        </article>
+        <article class="card planned">
+          <div class="adapter-title"><h3>Claude Agent SDK</h3><span class="tag">Planned next</span></div>
+          <p>Use the Python SDK. Map Claude sessions and results to the same port.</p>
+        </article>
+        <article class="card planned">
+          <div class="adapter-title"><h3>Other harnesses</h3><span class="tag">Extension point</span></div>
+          <p>Add an adapter and pass the same contract checks. No workflow changes.</p>
+        </article>
+        <p class="rule">Native session IDs stay with their adapter. A harness change starts a fresh session.</p>
+      </section>
+
+      <section class="zone connections" aria-labelledby="connections-title">
+        <h2 id="connections-title">Shared across harnesses</h2>
+        <article class="card"><h3><code>workspace/</code></h3><p>Versioned guidance, scoped inputs, and immutable handoff files.</p></article>
+        <article class="card"><h3>mxlot tools and jobs</h3><p>Enforce role scope at the tool and worker boundaries. No HCT order credentials.</p></article>
+        <article class="card"><h3>PostgreSQL</h3><p>Run and attempt IDs, harness and model versions, validated results, and trace references.</p></article>
+      </section>
+
+      <section class="zone connections" aria-labelledby="experiments-title">
+        <h2 id="experiments-title">ML experiment batch</h2>
+        <article class="card"><h3>ML Agent → runner</h3><p>Propose candidates and pin the dataset and evaluation split.</p></article>
+        <article class="card"><h3>Runner → parallel child tasks</h3><p>Cap concurrency. Isolate writes and track one MLflow run per experiment.</p></article>
+        <article class="card"><h3>Results → ML Agent</h3><p>Compare metrics and recommend a checkpoint. No automatic promotion.</p></article>
+      </section>
+
+      <section class="zone execution" aria-labelledby="execution-title">
+        <h2 id="execution-title">Outside the agent runtime</h2>
+        <p>Risk check → save decision and evidence → human approval → execution worker rechecks risk → HCT → MXV.</p>
+      </section>
+    </div>
+  </main>
+</body>
+</html>
