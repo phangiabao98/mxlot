@@ -84,7 +84,21 @@ The workspace defaults to `workspace/` under the project root. Set `MXLOT_WORKSP
 
 The runner partitions Parquet exports by interval and series. The series key isolates the exact provider symbol and feed identity. When a compatible export has enough rows, the runner requests the recent tail and uses timestamp overlap to reuse older candles. If the windows do not join, it widens the fetch up to the requested count. Each run keeps its own JSON result and coverage metadata. Sharing a file does not give an agent access beyond its tool and file scope.
 
-For a successful Data run, `mxlot status <run-id>` returns `result_ref`, the path to the result JSON. Inside that JSON, `parquet.ref` points to the data file and `parquet.digest` records its SHA-256. Resolve both references against the workspace root. Older results still resolve at their original paths, but unpartitioned exports do not seed incremental fetches. Do not derive a Parquet path from the run ID.
+### Read a Data run result
+
+1. Run `uv run mxlot status <run-id>`. When the run status is `succeeded`, open the JSON file at `result_ref`.
+2. In the result JSON, open `parquet.ref` for the raw OHLCV data. Use `parquet.digest` to verify its SHA-256 if you copy or share the file.
+
+Resolve both paths against the workspace root, not the directory that contains the result JSON. Use the stored references rather than deriving a Parquet path from the run ID. Older results still resolve at their original paths, but unpartitioned exports do not seed incremental fetches.
+
+| Result field | What it counts |
+| --- | --- |
+| `requested_count` | Candles requested for the final window. |
+| `returned_count` | Rows in the published Parquet file. Compare this with `requested_count` to detect short history. |
+| `fetched_count` | Rows received from TradingView across all fetches in the attempt, including overlap and any wider retry. |
+| `reused_count` | Previously stored rows retained in the published Parquet file. |
+
+For example, a six-candle request can return six rows after fetching three and reusing three. If the three-row probe cannot join the existing history and the runner then fetches all six, `fetched_count` is 9, `returned_count` is 6, and `reused_count` is 0. Neither a full window nor a cache hit guarantees that the latest candle is closed.
 
 ## How agents communicate across harnesses
 
