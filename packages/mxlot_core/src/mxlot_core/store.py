@@ -55,6 +55,10 @@ class Store:
         deadline_seconds: float,
         pinned_config: Payload,
         input_file: Artifact,
+        *,
+        role: str = "portfolio",
+        task_type: str = "portfolio",
+        phase: str = "dispatch",
     ):
         async with self.engine.begin() as conn:
             deadline = (
@@ -77,11 +81,14 @@ class Store:
                 INSERT INTO task_requests
                     (request_id, run_id, role, task_type, phase, status,
                      input_ref, input_digest, deadline_at)
-                VALUES (:req, :run, 'portfolio', 'portfolio', 'dispatch', 'ready',
+                VALUES (:req, :run, :role, :task_type, :phase, 'ready',
                         :ref, :digest, :deadline)
             """,
                 req=request_id,
                 run=run_id,
+                role=role,
+                task_type=task_type,
+                phase=phase,
                 ref=input_file.ref,
                 digest=input_file.digest,
                 deadline=deadline,

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import shutil
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -10,8 +11,13 @@ from uuid import uuid4
 
 import pytest
 from mxlot_core.adapters import CodexAdapter
+from mxlot_core.chart_history import ChartRequest
 from mxlot_core.models import Attempt, ToolBinding
+from mxlot_core.workflow import Workflow
+from mxlot_core.workspace import Workspace
 from openai_codex import AsyncTurnHandle
+from pyarrow import parquet
+from websockets.asyncio.server import serve
 
 SCHEMA = {
     "type": "object",
@@ -106,6 +112,20 @@ def responses_server(request):
             response_id = f"resp_mxlot_{count}"
             if tool_name == "portfolio":
                 item = portfolio_item(requests[-1])
+            elif tool_name == "chart_history":
+                item = (
+                    {
+                        "type": "function_call",
+                        "call_id": "call_chart_history",
+                        "name": "fetch_chart_history",
+                        "arguments": "{}",
+                    }
+                    if not any(
+                        item["type"] == "function_call_output"
+                        for item in requests[-1]["input"]
+                    )
+                    else message({"kind": "chart_history"})
+                )
             elif count == 1:
                 item = {
                     "type": "function_call",
@@ -306,3 +326,107 @@ def test_cli_runs_portfolio_through_codex_and_postgres(
     for request in requests[3:]:
         assert not request.get("tools")
         assert not any(item["type"] == "additional_tools" for item in request["input"])
+
+
+@pytest.mark.parametrize("responses_server", ["chart_history"], indirect=True)
+async def test_data_request_mounts_skill_and_publishes_parquet(
+    store, tmp_path, responses_server, codex_home
+):
+    request = ChartRequest("CAPITALCOM:XAGUSD", "60", 6)
+    source_project = Path(__file__).resolve().parents[1]
+    project = tmp_path / "project"
+    for directory in ("config", "skills"):
+        shutil.copytree(source_project / directory, project / directory)
+    workspace = Workspace(project, tmp_path / "workspace")
+    start = 1767225600
+    rows = [
+        {"v": [float(start + hour * 3600), 30, 33, 29, 31, 11]} for hour in range(6)
+    ]
+    fetched_sizes = []
+
+    async def endpoint(socket):
+        commands = [
+            json.loads((await socket.recv()).split("~m~", 2)[2]) for _ in range(4)
+        ]
+        session = commands[1]["p"][0]
+        assert json.loads(commands[2]["p"][2][1:])["symbol"] == request.symbol
+        interval, size = commands[3]["p"][-2:]
+        assert interval == request.interval
+        fetched_sizes.append(size)
+        prices = {"s": rows[-size:]}
+        for method, params in (
+            ("timescale_update", [session, {"$prices": prices}]),
+            ("series_completed", [session, "$prices"]),
+        ):
+            packet = json.dumps({"m": method, "p": params})
+            await socket.send(f"~m~{len(packet)}~m~{packet}")
+
+    workflow = Workflow(store, workspace, CodexAdapter(codex_home))
+    async with serve(endpoint, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        script = project / "skills/tradingview-chart-history/scripts/fetch_candles.py"
+        code = script.read_text(encoding="utf-8")
+        script.write_text(
+            code.replace(
+                "wss://data.tradingview.com/socket.io/websocket",
+                f"ws://127.0.0.1:{port}",
+            ),
+            encoding="utf-8",
+        )
+        run_id = await workflow.submit_data(request)
+        await workflow.worker(once=True)
+        rows[-1]["v"][4] = 32
+        rows.append({"v": [start + 6 * 3600, 31, 34, 30, 33]})
+        resumed_id = await workflow.submit_data(request)
+        await workflow.worker(once=True)
+        rows[:] = [
+            {"v": [start + hour * 3600, 30, 33, 29, 31, 11]} for hour in range(30, 36)
+        ]
+        disjoint_id = await workflow.submit_data(request)
+        await workflow.worker(once=True)
+
+    assert fetched_sizes == [6, 3, 3, 6]
+    status = await workflow.status(run_id)
+    assert status["status"] == "succeeded", status
+    _, requests = responses_server
+    assert "name: tradingview-chart-history" in json.dumps(requests[0])
+    attempt = status["requests"][0]["attempts"][0]
+    assert attempt["session_id"]
+    assert [
+        event["details"]
+        for event in attempt["events"]
+        if event["event_type"] == "tool_completed"
+    ] == [{"tool": "fetch_chart_history"}]
+    result_path = workspace.root / status["requests"][0]["result_ref"]
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    parquet_ref = result["parquet"]["ref"]
+    digest = result["parquet"]["digest"]
+    assert Path(parquet_ref).parent.parent.as_posix() == "shared/data/chart-history/60"
+    assert Path(parquet_ref).name == f"{digest}.parquet"
+    table = parquet.read_table(workspace.root / parquet_ref)
+    assert result["symbol"] == request.symbol
+    assert str(table.schema.field("open_time").type) == "timestamp[ms, tz=UTC]"
+    assert table.column("open_time").to_pylist()[0] == datetime(2026, 1, 1, tzinfo=UTC)
+    assert table.column("close").to_pylist() == [31] * 6
+
+    resumed = await workflow.status(resumed_id)
+    assert resumed["status"] == "succeeded", resumed
+    result = json.loads((workspace.root / resumed["result_ref"]).read_text())
+    assert result["requested_count"] == result["returned_count"] == 6
+    assert result["fetched_count"] == result["reused_count"] == 3
+    table = parquet.read_table(workspace.root / result["parquet"]["ref"])
+    assert table.column("open_time").to_pylist() == [
+        datetime(2026, 1, 1, hour, tzinfo=UTC) for hour in range(1, 7)
+    ]
+    assert table.column("close").to_pylist() == [31, 31, 31, 31, 32, 33]
+    assert table.column("volume").to_pylist() == [11, 11, 11, 11, 11, None]
+
+    disjoint = await workflow.status(disjoint_id)
+    assert disjoint["status"] == "succeeded", disjoint
+    result = json.loads((workspace.root / disjoint["result_ref"]).read_text())
+    assert result["fetched_count"] == 9
+    assert result["reused_count"] == 0
+    table = parquet.read_table(workspace.root / result["parquet"]["ref"])
+    assert table.column("open_time").to_pylist() == [
+        datetime(2026, 1, 2, hour, tzinfo=UTC) for hour in range(6, 12)
+    ]

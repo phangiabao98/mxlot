@@ -111,6 +111,22 @@ class Workspace:
         folder = self.root / str(run_id) / "results" / str(attempt_id)
         return await asyncio.to_thread(self._write, folder, value)
 
+    async def seal_parquet(self, source: Path, folder: Path) -> Artifact:
+        def seal() -> Artifact:
+            with source.open("rb") as file:
+                digest = hashlib.file_digest(file, "sha256").hexdigest()
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"{digest}.parquet"
+            try:
+                target.hardlink_to(source)
+            except FileExistsError:
+                # Another attempt already published these bytes.
+                pass
+            source.unlink()
+            return Artifact(target.relative_to(self.root).as_posix(), digest)
+
+        return await asyncio.to_thread(seal)
+
     async def staging(self, run_id: UUID, attempt_id: UUID) -> Path:
         path = self.root / str(run_id) / "staging" / str(attempt_id)
         await asyncio.to_thread(path.mkdir, parents=True, exist_ok=True)
@@ -140,13 +156,16 @@ class Workspace:
             raise TypeError(f"Expected a YAML mapping in {path}.")
         return value
 
-    def _profiles(self, runtime: Payload) -> tuple[Payload, Payload]:
+    def _profiles(
+        self, runtime: Payload, selected: tuple[str, ...] = ROLES
+    ) -> tuple[Payload, Payload, dict[str, list[str]]]:
         if not isinstance(runtime["routes"], dict):
             raise TypeError("routes must map roles to Codex profiles.")
         profiles = self._config("config/harnesses/codex.yaml")["profiles"]
         roles = {}
         guidance = {}
-        for role in ROLES:
+        mounted = {}
+        for role in selected:
             route = runtime["routes"].get(role)
             harness, _, profile_name = (
                 route.partition("/") if isinstance(route, str) else ("", "", "")
@@ -162,40 +181,95 @@ class Workspace:
             ):
                 raise ValueError(f"Unsupported Codex permission profile for {role}.")
             role_config = self._config(f"config/agents/{role}.yaml")
-            if set(role_config) != {"instructions"} or not isinstance(
-                role_config["instructions"], str
+            skills = role_config.get("skills", [])
+            if (
+                set(role_config) - {"instructions", "skills"}
+                or not isinstance(role_config.get("instructions"), str)
+                or not isinstance(skills, list)
+                or any(
+                    not isinstance(skill, str)
+                    or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", skill)
+                    for skill in skills
+                )
+                or len(set(skills)) != len(skills)
             ):
                 raise ValueError(f"Unsupported agent configuration for {role}.")
             roles[role] = dict(profile, harness=harness, name=profile_name)
-            guidance[role] = self._project_path(role_config["instructions"]).read_text(
+            instructions = self._project_path(role_config["instructions"]).read_text(
                 encoding="utf-8"
             )
-        return roles, guidance
+            guidance[role] = "\n\n".join(
+                [
+                    instructions,
+                    *(
+                        self._project_path(f"skills/{skill}/SKILL.md").read_text(
+                            encoding="utf-8"
+                        )
+                        for skill in skills
+                    ),
+                ]
+            )
+            mounted[role] = skills
+        return roles, guidance, mounted
+
+    def pin_data(
+        self, run_id: UUID, request: Payload
+    ) -> tuple[Payload, Artifact, float]:
+        try:
+            runtime = self._config("config/runtime.yaml")
+            roles, guidance, skills = self._profiles(runtime, ("data",))
+            deadline, lease, attempts = self._runtime_limits(runtime)
+        except (KeyError, TypeError, OSError, yaml.YAMLError) as exc:
+            raise ValueError(f"Could not pin Data run: {exc}") from exc
+        if "tradingview-chart-history" not in skills["data"]:
+            raise ValueError(
+                "Data Agent must mount tradingview-chart-history for chart history."
+            )
+        folder = self.root / str(run_id) / "inputs"
+        pinned = {
+            "roles": roles,
+            "lease_seconds": lease,
+            "max_attempts": attempts,
+            "guidance": asdict(self._write(folder, guidance)),
+        }
+        return pinned, self._write(folder, request), deadline
+
+    @staticmethod
+    def _runtime_limits(runtime: Payload) -> tuple[float, float, int]:
+        deadline, lease, attempts = (
+            runtime[key]
+            for key in ("deadline_seconds", "lease_seconds", "max_attempts")
+        )
+        if any(
+            type(value) not in (int, float) or not math.isfinite(value) or value <= 0
+            for value in (deadline, lease)
+        ):
+            raise ValueError(
+                "deadline_seconds and lease_seconds must be positive numbers."
+            )
+        if type(attempts) is not int or attempts <= 0:
+            raise ValueError("max_attempts must be a positive integer.")
+        return deadline, lease, attempts
 
     def _pin(
         self, run_id: UUID, request: PortfolioInput
     ) -> tuple[Payload, Artifact, float]:
         try:
             runtime = self._config("config/runtime.yaml")
-            roles, guidance = self._profiles(runtime)
+            roles, guidance, _ = self._profiles(runtime)
+            deadline, lease, attempts = self._runtime_limits(runtime)
             runtime.setdefault(
                 "consultation_deadline_seconds", runtime["deadline_seconds"]
             )
-            for key in (
-                "lease_seconds",
-                "deadline_seconds",
-                "consultation_deadline_seconds",
-                "max_attempts",
+            value = runtime["consultation_deadline_seconds"]
+            if (
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or value <= 0
             ):
-                value = runtime[key]
-                if (
-                    type(value) not in (int, float)
-                    or not math.isfinite(value)
-                    or value <= 0
-                ):
-                    raise ValueError(f"{key} must be a positive number.")
-            if type(runtime["max_attempts"]) is not int:
-                raise ValueError("max_attempts must be a positive integer.")
+                raise ValueError(
+                    "consultation_deadline_seconds must be a positive number."
+                )
             resources = files("mxlot_core")
             schema_dir = resources.joinpath("contracts", "handoffs")
             schemas = {
@@ -249,9 +323,9 @@ class Workspace:
         directory = self.root / str(run_id) / "inputs"
         pinned = {
             "roles": roles,
-            "lease_seconds": runtime["lease_seconds"],
+            "lease_seconds": lease,
             "consultation_deadline_seconds": runtime["consultation_deadline_seconds"],
-            "max_attempts": runtime["max_attempts"],
+            "max_attempts": attempts,
             "guidance": asdict(self._write(directory, guidance)),
             "schemas": asdict(self._write(directory, schemas)),
             "snapshot": asdict(self._write(directory, snapshot)),
@@ -259,7 +333,7 @@ class Workspace:
                 self._write(directory, {"forecast": forecast, "research": research})
             ),
         }
-        return pinned, self._write(directory, payload), runtime["deadline_seconds"]
+        return pinned, self._write(directory, payload), deadline
 
     async def pin(
         self, run_id: UUID, request: PortfolioInput

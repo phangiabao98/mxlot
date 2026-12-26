@@ -4,7 +4,8 @@ See the [system architecture](architecture.md) for package boundaries and diagra
 
 ## File handoffs
 
-- **Data ↔ ML.** The dataset request names the contracts, fields, and cutoff. The result points to a validated Parquet snapshot or reports a failure.
+- **Data today.** A standalone chart history request pins the TradingView symbol, interval, and count. The result's `parquet.ref` points to a raw export in the [shared workspace](agent-runtime.md#workspace-storage-layout).
+- **Data ↔ ML (planned).** The dataset request names the contracts, fields, and cutoff. The result points to a validated Parquet snapshot or reports a failure. A standalone chart history export is not such a snapshot.
 - **Portfolio ↔ ML.** The forecast request names the contract, cutoff, and horizon. The result identifies the model version, snapshot, expected move, and uncertainty, or gives a reason to abstain.
 - **Portfolio ↔ Research.** Portfolio asks a market question. Research reads public sources and returns findings with source URLs, publication and retrieval times, and any conflicting evidence.
 - **Workspace.** Pin guidance revisions per run. Publish an immutable request and result under the same request ID. The runner tracks progress in PostgreSQL. Workspace files do not authorize trades.
