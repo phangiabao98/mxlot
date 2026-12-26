@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["instrument", "as_of", "horizon"],
+  "properties": {
+    "instrument": {"type": "string", "pattern": "\\S"},
+    "as_of": {"type": "string", "format": "date-time"},
+    "horizon": {"const": "next_session"}
+  },
+  "additionalProperties": false
+}

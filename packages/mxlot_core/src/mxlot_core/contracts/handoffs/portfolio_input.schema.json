@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["as_of", "horizon", "portfolio_snapshot_id", "question"],
+  "properties": {
+    "as_of": {"type": "string", "format": "date-time"},
+    "horizon": {"const": "next_session"},
+    "portfolio_snapshot_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]",
+      "not": {"pattern": "[^A-Za-z0-9_-]"}
+    },
+    "question": {"type": "string", "pattern": "\\S"}
+  },
+  "additionalProperties": false
+}

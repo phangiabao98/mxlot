@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["snapshot_id", "instrument", "position"],
+  "properties": {
+    "snapshot_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9]",
+      "not": {"pattern": "[^A-Za-z0-9_-]"}
+    },
+    "instrument": {"type": "string", "pattern": "\\S"},
+    "position": {
+      "type": "object",
+      "required": ["quantity"],
+      "properties": {
+        "quantity": {"type": "number"}
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

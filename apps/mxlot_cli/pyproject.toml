@@ -1,0 +1,15 @@
+[project]
+name = "mxlot-cli"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["mxlot-core"]
+
+[project.scripts]
+mxlot = "mxlot_cli.main:main"
+
+[tool.uv.sources]
+mxlot-core = { workspace = true }
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

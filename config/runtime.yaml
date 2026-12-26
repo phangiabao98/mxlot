@@ -1,0 +1,8 @@
+routes:
+  portfolio: codex/default
+  ml: codex/default
+  research: codex/default
+deadline_seconds: 600
+consultation_deadline_seconds: 180
+lease_seconds: 30
+max_attempts: 3

@@ -1,6 +1,6 @@
 # mxlot_core design
 
-**Status.** Draft for review. No packages or apps are implemented. See the [package boundaries](../architecture.md#package-boundaries) and [runtime configuration](../agent-runtime.md#configuration-layout).
+**Status.** The first milestone is implemented. See the [CLI quickstart](../../apps/mxlot_cli/README.md), [package boundaries](../architecture.md#package-boundaries), and [runtime configuration](../agent-runtime.md#configuration-layout).
 
 ## First milestone
 
@@ -31,7 +31,7 @@ Async I/O does not require multiple workers or parallel agent sessions in v1.
 
 ## Operator entry point
 
-Use the local CLI to submit and inspect runs or start the worker. These commands are proposed, not available yet:
+Use the local CLI to submit and inspect runs or start the worker:
 
 ```text
 mxlot submit portfolio --input request.json
@@ -73,7 +73,7 @@ In v1 the pinned portfolio snapshot identifies the one position to evaluate and 
 1. The runner validates the Portfolio request and pins the input, guidance, schemas, and role configuration for the run. Before launch, it resolves the attempt's model, permissions, and deadline from the pinned run. The worker does not read the current configuration when replaying an attempt or starting a child of an existing run.
 2. Portfolio calls `request_forecast` and `request_research`. Each tool persists a child request and its dependency before returning a request ID. The first milestone allows one request of each type per Portfolio run. The same slot and payload return the existing ID. A different payload for an occupied slot is rejected.
 3. When Portfolio ends its initial turn, the runner checks the two persisted requests and puts the parent in `waiting` unless both children are already terminal. If either request is missing, the turn fails and the runner cancels any unfinished child. The parent releases its worker slot. ML and Research run independently in their configured sessions.
-4. When both children reach a terminal state, the runner schedules one continuation with their accepted result references or failure reasons. Portfolio continues in a fresh thread from stored inputs. The continuation cannot submit new consultations. The runner rejects a recommendation if either child failed, timed out, or returned a valid abstention. Portfolio must return an abstention in those cases. If the overall run deadline expires first, the runner marks the run timed out rather than starting a continuation.
+4. When both children reach a terminal state, the runner schedules one continuation with their accepted result references or failure reasons. Portfolio continues in a fresh thread from stored inputs. The continuation cannot submit new consultations. The runner rejects a recommendation if either child failed, timed out, or returned a valid abstention. Portfolio must return an abstention in those cases. Each child has a deadline capped by the overall run deadline. If the overall run deadline expires first, the runner marks the run timed out rather than starting a continuation.
 
 PostgreSQL stores the Portfolio phase separately from its status. The phase changes from dispatch to synthesis once. A worker that restarts in dispatch receives any consultation receipts already stored, so it can finish dispatch without creating duplicate children. Synthesis starts only after both children are terminal. Parking the parent and settling a child serialize on the same parent row. Each transition checks the dependencies within its transaction, so a child that finishes before the parent parks cannot leave it waiting forever.
 
@@ -141,14 +141,14 @@ The Python entry point is `apps/mxlot_cli/src/mxlot_cli/main.py`. The other modu
 | `workspace.py` | Resolve pinned inputs and validate and stage artifacts for publication. |
 | `adapters/codex.py` | Implement the runner's adapter port using the [Codex Python SDK](https://learn.chatgpt.com/docs/codex-sdk#python-library). Translate Codex threads and events here. |
 
-The adapter port takes a resolved attempt and its tool bindings. It returns a candidate result or a failure. It does not mutate the queue or publish accepted results. The repository-level YAML and JSON Schemas stay under `config/` and `contracts/handoffs/` as specified in the runtime architecture.
+The adapter port takes a resolved attempt and its tool bindings. It returns a candidate result or a failure. It does not mutate the queue or publish accepted results. Deployment settings stay under `config/`. The `mxlot_core` package ships its own JSON schemas and pins a copy when it accepts a new run.
 
 ## Recovery and permissions
 
 - **Claim and retry.** Claim work in PostgreSQL with a lease. Do not hold a database transaction open while Codex runs. A lost lease permits a new attempt with the same pinned inputs and a fresh thread. Use a bounded retry policy for transient worker or SDK failures. Invalid output and denied permissions are recorded failures. Do not switch harnesses automatically.
 - **Publish once.** The runner validates output and seals the files in a runner-owned, immutable location outside agent staging. In one database transaction it accepts the result only if the run permits publication, the attempt still owns the request, its lease and deadline are valid, and no result is registered. Record completion and any newly ready continuation in that transaction. Consumers read only registered files. A crash before registration leaves unreferenced files. After registration, a retry reads the accepted result without rerunning the request.
 - **Cancel versus complete.** Cancellation invalidates unfinished attempts in PostgreSQL before asking Codex to stop. Registration and cancellation serialize on the run row. If registration wins, the accepted result stays, even if the rest of the run is later cancelled. If cancellation wins, a late SDK response cannot publish or dispatch another request.
-- **Enforce role access.** Give the SDK only the attempt's pinned read-only inputs and its own staging directory for writes. Runner-owned tool endpoints check role and attempt scope on each call. Reject a profile that cannot enforce the requested scope. Do not expose order tools, HCT credentials, or files outside an attempt's authorized inputs and staging directory.
+- **Enforce role access.** Pass pinned inputs inline to isolated Codex threads. These threads have no built-in tools, filesystem access, or inherited MCP tools. Runner-owned consultation tools check role and attempt scope on every call. The runner reserves a separate staging directory per attempt; the fixture adapter does not give Codex access to that directory. No order tools or HCT credentials are passed to a thread.
 
 ## Implementation order and acceptance
 

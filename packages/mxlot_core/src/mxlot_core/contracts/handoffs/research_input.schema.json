@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["question", "as_of"],
+  "properties": {
+    "question": {"type": "string", "pattern": "\\S"},
+    "as_of": {"type": "string", "format": "date-time"}
+  },
+  "additionalProperties": false
+}

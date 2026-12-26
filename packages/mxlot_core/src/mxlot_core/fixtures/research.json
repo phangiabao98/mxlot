@@ -1,0 +1,14 @@
+[
+  {
+    "url": "https://mxlot.example/research/demo-copper-warehouse-report",
+    "published_at": "2026-12-23T05:00:00Z",
+    "retrieved_at": "2026-12-23T08:00:00Z",
+    "text": "Synthetic DEMO-COPPER warehouse report. Available inventory fell in the prior session. Lower inventory supports a modest price rise if demand stays steady."
+  },
+  {
+    "url": "https://mxlot.example/research/demo-copper-demand-survey",
+    "published_at": "2026-12-23T06:00:00Z",
+    "retrieved_at": "2026-12-23T08:30:00Z",
+    "text": "Synthetic DEMO-COPPER buyer survey. Buyers plan to defer purchases until after the next session. Softer near-term demand cuts against the signal from lower inventories."
+  }
+]

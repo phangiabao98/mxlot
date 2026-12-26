@@ -2,7 +2,7 @@
 
 mxlot is a decision-support system for commodity trading on the Mercantile Exchange of Vietnam (MXV). It combines next-session price forecasts with portfolio and risk checks to recommend whether to hold, open, resize, or close a position.
 
-**Status.** The architecture is documented. The runtime and live HCT integration are not implemented yet.
+**Status.** The [local CLI](apps/mxlot_cli/README.md) runs the fixture-backed Portfolio workflow. Live data and HCT execution are not implemented.
 
 ## Architecture
 
@@ -11,7 +11,7 @@ mxlot is a decision-support system for commodity trading on the Mercantile Excha
 - **Market Research Agent** reads public sources at the Portfolio Manager's request and returns findings with citations.
 - **Portfolio Manager Agent** combines forecasts, research, the investment philosophy, and reconciled positions into trade decisions. Only the ML and Portfolio agents load the philosophy.
 
-The shared workspace holds data, versioned guidance, and agent handoff files. PostgreSQL owns workflow and order state. MLflow tracks training results and model checkpoints. `mxlot_cli` will use the shared Python library `mxlot_core` to run agent tasks, starting with Codex.
+The shared workspace holds data, versioned guidance, and agent handoff files. PostgreSQL owns workflow state. `mxlot_cli` uses the shared Python library `mxlot_core` to run agent tasks through Codex. MLflow and order state are part of the planned architecture.
 
 Before requesting approval, mxlot saves the decision rationale and its evidence. A separate worker rechecks risk, then sends only the approved order through HCT to MXV.
 
@@ -24,6 +24,18 @@ Before requesting approval, mxlot saves the decision rationale and its evidence.
 mxlot follows **spec-driven design**: define the expected behavior, interfaces, and acceptance criteria before implementation, then verify the result against that specification. See [GitHub Spec Kit](https://github.github.com/spec-kit/) for a reference on spec-driven development.
 
 We use [pstack for Codex](https://github.com/HustleCoding/pstack-codex) for development workflows such as planning, review, and verification. It is a contributor tool, not an mxlot runtime dependency.
+
+### Local Git worktrees
+
+Use the current local checkout by default. Create a new worktree only when the user explicitly requests one.
+
+Create requested worktrees under the main checkout's `.mxlot/` directory. From the main checkout, replace `my-task` with a new task name:
+
+```sh
+git worktree add -b agents/my-task .mxlot/my-task HEAD
+```
+
+If your editor creates worktrees in a sibling `mxlot.worktrees/` directory, create the worktree with Git first and open the existing folder in the editor. Repository documentation does not change the editor's automatic worktree path.
 
 ## License
 

@@ -1,0 +1,7 @@
+{
+  "snapshot_id": "demo-portfolio-v1",
+  "instrument": "DEMO-COPPER",
+  "position": {
+    "quantity": 2
+  }
+}

@@ -1,6 +1,6 @@
 # mxlot_core PostgreSQL ERD
 
-**Status.** Proposed schema for the [first runner milestone](design.md#first-milestone). Core uses PostgreSQL to record workflow state and accepted result references. The workspace holds the referenced inputs and evidence. The CLI and future MCP server use this state through core, not through direct table access.
+Core uses PostgreSQL to record workflow state and accepted result references for the [first runner milestone](design.md#first-milestone). The workspace holds the referenced inputs and evidence. The CLI and future MCP server use this state through core, not through direct table access.
 
 ```mermaid
 erDiagram
@@ -81,6 +81,8 @@ Follow `runs.run_id` to `task_requests.run_id`, then join `task_attempts` by `re
 1. Read `harness_id` and `session_id` from the attempt. The adapter reports the native session ID as soon as the session starts. Core persists it without waiting for a result, so failed and cancelled attempts can still be traced. An attempt that never reached session creation has no `session_id`.
 2. If `native_trace_ref` exists, select the configured trace folder for that harness on the local worker. Resolve the relative reference within that folder. The adapter reports a reference only when it can locate the actual native file or directory. Do not infer a path from the session ID or expose host paths through MCP.
 3. If the adapter cannot locate a native trace, or the trace has expired, read `attempt_events` by `attempt_id`. These records show operational events, not necessarily a full conversation transcript.
+
+The v1 Codex adapter uses ephemeral threads. It records the session ID and runtime version, but those threads do not produce a native trace file.
 
 For reverse lookup, use a non-unique index on `(harness_id, session_id)` for rows with a session ID. Native IDs are opaque. A resumed session can appear in multiple attempts. V1 retries and Portfolio synthesis start fresh sessions.
 

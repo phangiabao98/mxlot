@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "oneOf": [
+    {
+      "required": ["kind", "model_version", "snapshot_ref", "instrument", "expected_move", "uncertainty"],
+      "properties": {
+        "kind": {"const": "forecast"},
+        "model_version": {"type": "string", "pattern": "\\S"},
+        "snapshot_ref": {"type": "string", "pattern": "\\S"},
+        "instrument": {"type": "string", "pattern": "\\S"},
+        "expected_move": {
+          "type": "object",
+          "required": ["value", "unit"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"type": "string", "pattern": "\\S"}
+          },
+          "additionalProperties": false
+        },
+        "uncertainty": {
+          "type": "object",
+          "required": ["lower", "upper"],
+          "properties": {
+            "lower": {"type": "number"},
+            "upper": {"type": "number"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    {
+      "required": ["kind", "reason"],
+      "properties": {
+        "kind": {"const": "abstention"},
+        "reason": {"type": "string", "pattern": "\\S"}
+      },
+      "additionalProperties": false
+    }
+  ]
+}
