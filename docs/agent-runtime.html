@@ -76,19 +76,19 @@
     <header class="intro">
       <div>
         <h1>Agent runtime</h1>
-        <p>The Python runner defines roles and run state. Each harness runs an agent task.</p>
+        <p><code>mxlot_cli</code> calls the shared Python core. A future <code>mxlot_mcp</code> server can use the same core.</p>
       </div>
       <a href="architecture.html">System architecture</a>
     </header>
 
     <div class="map">
       <section class="zone runtime" aria-labelledby="runtime-title">
-        <h2 id="runtime-title"><code>mxlot_runner</code> · Workflow runner</h2>
+        <h2 id="runtime-title"><code>mxlot_core</code> · Workflow runtime</h2>
         <div class="roles" aria-label="Agent roles and their primary capabilities">
           <article class="card"><h3>Data</h3><p>Ingestion jobs</p></article>
           <article class="card"><h3>ML</h3><p>Training and inference jobs</p></article>
           <article class="card"><h3>Research</h3><p>Public web tools</p></article>
-          <article class="card"><h3>Portfolio</h3><p>User entry via runner</p></article>
+          <article class="card"><h3>Portfolio</h3><p>Forecast and research requests</p></article>
         </div>
         <p class="gate"><span aria-hidden="true">↓</span> Resolve role and pin configuration</p>
         <article class="card">

@@ -1,10 +1,6 @@
 # How mxlot would work
 
-[![mxlot architecture diagram: agent runtime, shared workspace, handoffs, and execution boundary](architecture.png)](architecture.html)
-
-[Open the standalone HTML diagram](architecture.html) in a browser for readable labels.
-
-See the [agent runtime diagram](agent-runtime.md) for how Codex and future harnesses run the same agent roles, or jump to the [configuration layout](agent-runtime.md#configuration-layout) and [cross-harness handoffs](agent-runtime.md#how-agents-communicate-across-harnesses).
+See the [system architecture](architecture.md) for package boundaries and diagrams, or the [agent runtime](agent-runtime.md#how-agents-communicate-across-harnesses) for how agent sessions exchange requests.
 
 ## File handoffs
 

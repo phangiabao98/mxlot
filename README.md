@@ -11,12 +11,13 @@ mxlot is a decision-support system for commodity trading on the Mercantile Excha
 - **Market Research Agent** reads public sources at the Portfolio Manager's request and returns findings with citations.
 - **Portfolio Manager Agent** combines forecasts, research, the investment philosophy, and reconciled positions into trade decisions. Only the ML and Portfolio agents load the philosophy.
 
-The shared workspace holds data, versioned guidance, and agent handoff files. PostgreSQL owns workflow and order state. MLflow tracks training results and model checkpoints. The Python `mxlot_runner` routes agent tasks through a common harness interface, starting with Codex.
+The shared workspace holds data, versioned guidance, and agent handoff files. PostgreSQL owns workflow and order state. MLflow tracks training results and model checkpoints. `mxlot_cli` will use the shared Python library `mxlot_core` to run agent tasks, starting with Codex.
 
 Before requesting approval, mxlot saves the decision rationale and its evidence. A separate worker rechecks risk, then sends only the approved order through HCT to MXV.
 
-- [Architecture diagram](docs/how-it-works.md) shows the system boundaries, shared workspace, and agent handoffs.
+- [Architecture](docs/architecture.md) shows package boundaries and the planned hosted components.
 - [Agent runtime diagram](docs/agent-runtime.md) shows Codex-first execution and how to add other harnesses.
+- [File handoffs and order approval](docs/how-it-works.md) shows how data and decisions move through the system.
 
 ## Development workflow
 
