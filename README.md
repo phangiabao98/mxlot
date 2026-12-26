@@ -1,8 +1,8 @@
 # mxlot
 
-mxlot is a decision-support system for commodity trading on the Mercantile Exchange of Vietnam (MXV). It combines next-session price forecasts with portfolio and risk checks to recommend whether to hold, open, resize, or close a position.
+mxlot is a decision-support system for commodity trading on the Mercantile Exchange of Vietnam (MXV). Its [investment philosophy](knowledge/investment/investment-philosophy.md) uses the daily trend to constrain trade direction and short-term price-target probabilities to assess entries.
 
-**Status.** The [local CLI](apps/mxlot_cli/README.md) runs the fixture-backed Portfolio workflow and standalone TradingView history requests. Automated Data-to-ML handoffs, validated market snapshots, and HCT execution are not implemented.
+**Status.** The [local CLI](apps/mxlot_cli/README.md) runs the Portfolio workflow with a next-session forecast fixture and supports standalone TradingView history requests. The trend and price-target forecasts, automated Data-to-ML handoffs, validated market snapshots, and HCT execution are not implemented.
 
 ## Architecture
 

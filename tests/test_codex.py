@@ -37,6 +37,21 @@ def message(value):
     }
 
 
+def native_shell_tool(request):
+    tools = list(request.get("tools", []))
+    for item in request["input"]:
+        if item["type"] == "additional_tools":
+            tools.extend(item["tools"])
+    for tool in tools:
+        namespace = tool["name"] if tool["type"] == "namespace" else None
+        for function in tool.get("tools", [tool]):
+            if namespace == "functions" and function.get("name") == "exec":
+                return namespace, function["name"]
+            if function.get("name") in {"exec_command", "shell_command"}:
+                return namespace, function["name"]
+    return None
+
+
 def portfolio_item(request):
     items = request["input"]
     user = next(item for item in reversed(items) if item.get("role") == "user")
@@ -65,6 +80,30 @@ def portfolio_item(request):
                 }
         return message({})
     if "fixture" in payload:
+        shell = native_shell_tool(request)
+        if shell and not any(
+            item["type"] in {"function_call_output", "custom_tool_call_output"}
+            and item.get("call_id") == "call_inference_probe"
+            for item in items
+        ):
+            namespace, name = shell
+            if namespace == "functions" and name == "exec":
+                return {
+                    "type": "custom_tool_call",
+                    "call_id": "call_inference_probe",
+                    "namespace": namespace,
+                    "name": name,
+                    "input": """text(await tools.exec_command({cmd: "bash -c 'cat apps/ml_models/inference-probe.txt'"}));""",
+                }
+            return {
+                "type": "function_call",
+                "call_id": "call_inference_probe",
+                "name": name,
+                **({"namespace": namespace} if namespace else {}),
+                "arguments": json.dumps(
+                    {"command": "bash -c 'cat apps/ml_models/inference-probe.txt'"}
+                ),
+            }
         return message(payload["fixture"])
     if "sources" in payload:
         return message(
@@ -80,6 +119,13 @@ def portfolio_item(request):
                 "conflicting_evidence": ["Lower supply coincides with softer demand."],
             }
         )
+    if not any(item["type"] == "function_call_output" for item in items):
+        return {
+            "type": "function_call",
+            "call_id": "call_read_knowledge",
+            "name": "read_knowledge",
+            "arguments": '{"bundle":"investment"}',
+        }
     return message(
         {
             "kind": "recommendation",
@@ -282,7 +328,14 @@ async def test_codex_isolates_tools_and_interrupts_active_turn(
 def test_cli_runs_portfolio_through_codex_and_postgres(
     database_url, responses_server, codex_home, tmp_path, monkeypatch
 ):
-    project = Path(__file__).resolve().parents[1]
+    source_project = Path(__file__).resolve().parents[1]
+    project = tmp_path / "project"
+    for directory in ("config", "skills", "knowledge"):
+        shutil.copytree(source_project / directory, project / directory)
+    models = project / "apps/ml_models"
+    models.mkdir(parents=True)
+    marker = "mxlot-model-directory-visible"
+    (models / "inference-probe.txt").write_text(marker, encoding="utf-8")
     workspace = tmp_path / "workspace"
     monkeypatch.setenv("MXLOT_DATABASE_URL", database_url)
     monkeypatch.setenv("MXLOT_PROJECT_ROOT", str(project))
@@ -305,7 +358,7 @@ def test_cli_runs_portfolio_through_codex_and_postgres(
             "submit",
             "portfolio",
             "--input",
-            str(project / "apps/mxlot_cli/examples/request.json"),
+            str(source_project / "apps/mxlot_cli/examples/request.json"),
         )
     )["run_id"]
     cli("worker", "--once")
@@ -320,12 +373,45 @@ def test_cli_runs_portfolio_through_codex_and_postgres(
     assert {attempt["harness_id"] for attempt in attempts} == {"codex"}
     assert all(attempt["session_id"] for attempt in attempts)
     assert len({attempt["session_id"] for attempt in attempts}) == 4
+    for row in status["requests"]:
+        expected_scope = "full_access" if row["role"] == "ml" else "tool_only"
+        assert all(
+            attempt["resolved_profile"]["scope"] == expected_scope
+            for attempt in row["attempts"]
+        )
     _, requests = responses_server
-    assert len(requests) == 6
+    assert len(requests) == 8
     assert {request["model"] for request in requests} == {"gpt-6.2-sol"}
-    for request in requests[3:]:
-        assert not request.get("tools")
-        assert not any(item["type"] == "additional_tools" for item in request["input"])
+    investment_title = (
+        (project / "knowledge/investment/investment-philosophy.md")
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+    )
+    for request in requests:
+        inputs = request["input"]
+        user = next(item for item in reversed(inputs) if item.get("role") == "user")
+        payload = json.loads(user["content"][0]["text"])
+        body = json.dumps(request, ensure_ascii=False)
+        if not any(
+            item["type"] in {"function_call_output", "custom_tool_call_output"}
+            for item in inputs
+        ):
+            assert bool(native_shell_tool(request)) == ("fixture" in payload)
+        assert ("read_knowledge" in body) == ("sources" not in payload)
+        received_knowledge = any(
+            item["type"] == "function_call_output"
+            and item.get("call_id") == "call_read_knowledge"
+            for item in inputs
+        )
+        assert (investment_title in body) == received_knowledge
+    probe_outputs = [
+        json.dumps(item)
+        for request in requests
+        for item in request["input"]
+        if item["type"] in {"function_call_output", "custom_tool_call_output"}
+        and item.get("call_id") == "call_inference_probe"
+    ]
+    assert any(marker in output for output in probe_outputs), probe_outputs
 
 
 @pytest.mark.parametrize("responses_server", ["chart_history"], indirect=True)

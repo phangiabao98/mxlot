@@ -21,6 +21,7 @@ from openai_codex.generated.v2_all import (
     AgentMessageThreadItem,
     AskForApprovalValue,
     CodexErrorInfoValue,
+    DangerFullAccessSandboxPolicy,
     HttpConnectionFailedCodexErrorInfo,
     ItemCompletedNotification,
     MessagePhase,
@@ -138,8 +139,16 @@ class CodexAdapter:
         self, attempt: Attempt, tools: Mapping[str, ToolBinding], report: Report
     ) -> Payload | None:
         model = attempt.profile.get("model")
+        scope = attempt.profile.get("scope")
         if (
-            attempt.profile.get("scope") != "tool_only"
+            (
+                scope != "tool_only"
+                and not (
+                    scope == "full_access"
+                    and attempt.role == "ml"
+                    and attempt.working_directory is not None
+                )
+            )
             or not isinstance(model, str)
             or not model
         ):
@@ -167,9 +176,28 @@ class CodexAdapter:
         home: Path,
     ) -> Payload | None:
         callbacks = _ToolCalls(tools, report)
-        cwd = str(attempt.staging.resolve())
+        full_access = attempt.profile["scope"] == "full_access"
+        working_directory = attempt.working_directory if full_access else None
+        cwd = str((working_directory or attempt.staging).resolve())
         config = CodexConfig(
-            cwd=cwd, env={"CODEX_HOME": str(home)}, client_name="mxlot"
+            cwd=cwd,
+            env={"CODEX_HOME": str(home)},
+            client_name="mxlot",
+            config_overrides=(
+                ("features.plugins=false",)
+                if full_access and self.codex_home is None
+                else ()
+            ),
+        )
+        scope_options = (
+            {"sandbox": "danger-full-access"}
+            if full_access
+            else {
+                "sandbox": "read-only",
+                "isolatedDynamicTools": True,
+                "environments": [],
+                "baseInstructions": "Use only the pinned inputs and registered tools.",
+            }
         )
         turn_start: asyncio.Task[AsyncTurnHandle] | None = None
         turn: AsyncTurnHandle | None = None
@@ -179,15 +207,12 @@ class CodexAdapter:
                     "thread/start",
                     {
                         "cwd": cwd,
-                        "isolatedDynamicTools": True,
+                        **scope_options,
                         "ephemeral": True,
-                        "environments": [],
                         "approvalPolicy": "never",
-                        "sandbox": "read-only",
                         "model": model,
                         "modelProvider": "openai",
                         "allowProviderModelFallback": False,
-                        "baseInstructions": "Use only the pinned inputs and registered tools.",
                         "developerInstructions": _instructions(attempt),
                         "dynamicTools": [
                             {
@@ -213,11 +238,17 @@ class CodexAdapter:
                     },
                 )
                 sandbox = started.sandbox.root
+                accepted_scope = (
+                    isinstance(sandbox, DangerFullAccessSandboxPolicy)
+                    and not started.isolated_dynamic_tools
+                    if full_access
+                    else started.isolated_dynamic_tools
+                    and isinstance(sandbox, ReadOnlySandboxPolicy)
+                    and not sandbox.network_access
+                )
                 if (
-                    not started.isolated_dynamic_tools
+                    not accepted_scope
                     or started.approval_policy.root != AskForApprovalValue.never
-                    or not isinstance(sandbox, ReadOnlySandboxPolicy)
-                    or sandbox.network_access
                 ):
                     raise AttemptFailure("codex_scope_unavailable")
                 if started.model != model or started.model_provider != "openai":

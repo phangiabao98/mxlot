@@ -1,0 +1,6 @@
+investment:
+  description: >-
+    Investment philosophy shared by ML and Portfolio. Consult it when checking
+    trend, price-target forecasts, or whether a trade entry is allowed.
+  path: knowledge/investment
+  entrypoint: investment-philosophy.md

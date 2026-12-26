@@ -1,6 +1,6 @@
 routes:
   portfolio: codex/default
-  ml: codex/default
+  ml: codex/ml-inference
   research: codex/default
   data: codex/default
 deadline_seconds: 600

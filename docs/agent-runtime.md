@@ -27,12 +27,14 @@ Keep settings in the repository, tasks in the workspace, and secrets in the depl
 ```text
 config/
   runtime.yaml                      # role → harness profile
-  agents/<role>.yaml                # instruction path, skills, plugins, permissions, delegation
+  agents/<role>.yaml                # instructions, skills, knowledge, and feedback
   agents/<role>.md                  # role instructions
+  knowledge.yaml                    # bundle descriptions, directories, and entrypoints
   plugins/<plugin-id>.yaml          # tool bundle and optional harness-specific bindings
   harnesses/codex.yaml              # Codex model and adapter-specific settings
   harnesses/claude.yaml             # future: Claude model and adapter-specific settings
 skills/<skill-id>/SKILL.md           # reusable guidance selected by role
+knowledge/<bundle>/                  # UTF-8 knowledge documents
 packages/mxlot_core/src/mxlot_core/contracts/handoffs/*.schema.json
 packages/mxlot_core/src/mxlot_core/fixtures/
 apps/mxlot_cli/examples/request.json
@@ -42,32 +44,30 @@ workspace/                         # shared data and per-run artifacts
 Each role's YAML file points to its Markdown instructions using a path relative to the repository root.
 The `mxlot_core` package ships the JSON schemas and the synthetic snapshot, forecast, and research sources used by the demo. The CLI example supplies the Portfolio request.
 
-### Change the model for one agent
+### Share knowledge between roles
 
-Define named profiles under each harness. A profile picks the agent's language model and any adapter-specific options. For example, use these two profiles in `config/harnesses/codex.yaml`:
+Register a bundle in [config/knowledge.yaml](../config/knowledge.yaml). Use `description` to tell agents what the bundle contains and when to consult it. Set `path` to a directory relative to the repository root and `entrypoint` to a file relative to that directory. Add the bundle ID to `knowledge` in each role's YAML. The [ML](../config/agents/ml.yaml) and [Portfolio](../config/agents/portfolio.yaml) roles both select `investment`. Research and Data do not.
 
-```yaml
-profiles:
-  default:
-    model: "<default-codex-model-id>"
-  research:
-    model: "<research-codex-model-id>"
-```
+On submission, core snapshots each selected directory once per run, including nested UTF-8 files and their relative paths. It stores the snapshot reference and digest with the run. Editing the directory or description affects new runs, not child requests, continuations, or retries of an existing run.
 
-Assign a `harness/profile` to each role in `config/runtime.yaml`:
+The `read_knowledge` tool advertises only the selected bundles and their descriptions. No document content is added to the initial prompt. To read the default document, call the tool with `{"bundle":"investment"}`. To read another document, include its bundle-relative `path`. The tool returns text from the pinned snapshot, not from the repository. The [investment philosophy](../knowledge/investment/investment-philosophy.md) is shared guidance for the future ML and Portfolio design. The demo still uses the next-session forecast fixture.
 
-```yaml
-routes:
-  data: codex/default
-  ml: codex/default
-  research: codex/research
-  portfolio: codex/default
-  ml_experiment: codex/default
-```
+### Enable feedback for a role
 
-Change the Research profile or its route to switch only that role. Once a Claude adapter and profile exist, `research: claude/research` switches the harness without changing the agent's skills or handoff schema. A shared profile change affects every role that uses it on subsequent runs, not attempts already in progress. The LLM in the `ml` profile controls the ML Agent. It is separate from the deployed MLflow model version used for price forecasts.
+Set `feedback: true` in the role's YAML to enable feedback. Only the [ML role](../config/agents/ml.yaml) enables it by default. Set `feedback: false` or omit the key to leave the tools disabled. The runner pins the flag on submission, so a config edit affects only new runs.
 
-The runner resolves the role, profile, and task contract before launch. The adapter validates only its own profile settings and translates them to SDK options. Keep shared settings such as deadlines and file scopes in mxlot's role or task config. Do not try to make every SDK option portable. Reject unknown or unavailable profiles and adapters that cannot enforce the requested scope. Pin the resolved config revisions and model for each attempt. Keep personal SDK defaults and machine-specific paths out of committed profiles, and never put credentials in profiles or handoffs.
+Call `read_feedback` with `{}` to read the current draft and up to five recent accepted notes from the same role. The runner does not include notes in the initial prompt. Call `write_feedback` with `{"note":"..."}` to save or replace the current attempt's draft.
+
+The [feedback migration](../packages/mxlot_core/src/mxlot_core/migrations/003_feedback.sql) adds the note reference and digest to `task_results`. The runner saves draft text in the workspace and records the final draft's reference when it accepts the task result. Notes from failed, cancelled, or superseded attempts are not available to later runs. Use the request's `feedback_ref` in `mxlot status` to open an accepted note relative to the workspace root.
+
+### Configure an agent's model and permissions
+
+[Runtime routes](../config/runtime.yaml) assign a named harness profile to each role. Each [Codex profile](../config/harnesses/codex.yaml) defines the language model and permission scope. Change a role's route to use a different profile without affecting other roles. A shared profile change affects every role that uses it on subsequent runs, not runs already in progress.
+
+- `codex/default` uses `scope: tool_only`. Portfolio, Market Research, and Data receive only the tools the runner binds for their tasks.
+- `codex/ml-inference` uses `scope: full_access` and is valid only for the ML role. Codex starts from the checkout root so ML can run Bash and invoke an available entry point in `apps/ml_models`. The host account must have access to the required executable and files. The profile does not install a model or change the fixture-backed forecast contract.
+
+The runner pins the resolved profile and the adapter checks the effective scope at session start. Feedback and knowledge settings stay in the role's YAML and do not grant host permissions. The language model in the Codex profile is separate from the local model used for price inference.
 
 ## Workspace storage layout
 
@@ -79,6 +79,7 @@ The workspace defaults to `workspace/` under the project root. Set `MXLOT_WORKSP
 └── <run-id>/
     ├── inputs/<sha256>.json                    # pinned requests and guidance
     ├── staging/<attempt-id>/candles.parquet    # temporary Data export
+    ├── feedback/<attempt-id>/<sha256>.json     # feedback versions for an attempt
     └── results/<attempt-id>/<sha256>.json      # result for the run
 ```
 
@@ -112,7 +113,7 @@ Use the same pattern for forecasts and dataset requests. Folder files carry cont
 
 ## Scope tools by role, not by harness
 
-Give each attempt only its allowed tools and files. Restrict writes to the attempt's staging area and enforce access in tool endpoints and the worker environment. Do not rely on prompt instructions or an SDK allowlist alone. Portfolio can dispatch ML and Research requests through the runner, but no harness can approve an order or call HCT to place one. Human approval and execution stay in the trading workflow.
+Tool-only roles can access files only through runner-provided tools. Full access for ML is a host permission, not a directory restriction. Keep trading credentials out of the worker environment. The runner does not provide order approval or execution tools. Human approval and execution stay in the trading workflow.
 
 ### Select skills and plugins per agent
 
