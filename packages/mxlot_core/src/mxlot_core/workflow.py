@@ -1,9 +1,11 @@
 import asyncio
+from dataclasses import asdict
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from jsonschema import ValidationError
 
+from .chart_history import DATA_RESULT, ChartRequest, fetch_parquet
 from .models import (
     Adapter,
     Artifact,
@@ -32,6 +34,23 @@ class Workflow:
         run_id = uuid4()
         config, input_file, deadline = await self.workspace.pin(run_id, request)
         await self.store.submit(run_id, uuid4(), deadline, config, input_file)
+        return run_id
+
+    async def submit_data(self, request: ChartRequest) -> UUID:
+        run_id = uuid4()
+        config, input_file, deadline = await asyncio.to_thread(
+            self.workspace.pin_data, run_id, asdict(request)
+        )
+        await self.store.submit(
+            run_id,
+            uuid4(),
+            deadline,
+            config,
+            input_file,
+            role="data",
+            task_type="chart_history",
+            phase="collect",
+        )
         return run_id
 
     async def status(self, run_id: UUID) -> Payload | None:
@@ -87,6 +106,9 @@ class Workflow:
 
         await report("attempt_started", {"phase": claim.phase})
         try:
+            if claim.role == "data":
+                await self._collect_chart_history(claim, report)
+                return
             try:
                 attempt, tools = await self._prepare(claim, report)
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -113,6 +135,70 @@ class Workflow:
             await report(
                 "attempt_failure", {"code": exc.code, "retryable": exc.retryable}
             )
+
+    async def _collect_chart_history(self, claim: Claim, report):
+        try:
+            request = ChartRequest.parse(await self.workspace.read(claim.input_file))
+            guidance = await self.workspace.read(
+                Artifact(**claim.pinned_config["guidance"])
+            )
+            script = (
+                self.workspace.project
+                / "skills/tradingview-chart-history/scripts/fetch_candles.py"
+            )
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise AttemptFailure("pinned_input_unavailable") from exc
+        attempt = Attempt(
+            claim.run_id,
+            claim.request_id,
+            claim.attempt_id,
+            claim.role,
+            claim.task_type,
+            claim.phase,
+            claim.deadline_at,
+            claim.profile,
+            {"request": asdict(request)},
+            guidance["data"],
+            DATA_RESULT,
+            await self.workspace.staging(claim.run_id, claim.attempt_id),
+        )
+        target = attempt.staging / "candles.parquet"
+        shared = self.workspace.root / "shared" / "data" / "chart-history"
+        export = None
+
+        async def collect(args):
+            nonlocal export
+            if args:
+                raise AttemptFailure("invalid_tool_arguments")
+            if export is None:
+                export = await fetch_parquet(script, request, target, shared)
+            return export.metadata
+
+        tools = {
+            "fetch_chart_history": ToolBinding(
+                "Fetch the pinned chart history request and stage a raw Parquet file.",
+                {"type": "object", "additionalProperties": False},
+                collect,
+            )
+        }
+        response = await self.adapter.run(attempt, tools, report)
+        try:
+            validate(DATA_RESULT, response)
+        except ValidationError as exc:
+            raise AttemptFailure("invalid_output") from exc
+        if export is None:
+            raise AttemptFailure("chart_tool_not_called")
+        try:
+            parquet = await self.workspace.seal_parquet(target, export.folder)
+            sealed = await self.workspace.seal_result(
+                claim.run_id,
+                claim.attempt_id,
+                {**response, **export.metadata, "parquet": asdict(parquet)},
+            )
+        except OSError as exc:
+            raise AttemptFailure("workspace_unavailable", retryable=True) from exc
+        if await self.store.publish(claim, sealed):
+            await report("result_accepted", {"result_ref": sealed.ref})
 
     async def _prepare(self, claim, report):
         config = claim.pinned_config

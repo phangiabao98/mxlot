@@ -6,8 +6,10 @@ dependencies = [
     "jsonschema[format]>=4.23",
     "openai-codex==0.180.0",
     "psycopg[binary]>=3.2",
+    "pyarrow>=19",
     "PyYAML>=6.0",
     "SQLAlchemy[asyncio]>=2.0",
+    "websockets==15.0.1",
 ]
 
 [build-system]

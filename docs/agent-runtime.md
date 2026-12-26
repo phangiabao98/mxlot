@@ -4,7 +4,7 @@
 
 [Open the standalone HTML diagram](agent-runtime.html) or return to the [system architecture](architecture.md).
 
-**Status.** The [fixture-backed Codex workflow](../apps/mxlot_cli/README.md) is implemented. The remaining roles, plugin bindings, and Claude adapter are planned.
+**Status.** The [fixture-backed Portfolio workflow](../apps/mxlot_cli/README.md) and standalone Data requests run through Codex. ML dataset delegation, plugin bindings, and the Claude adapter are planned.
 
 See the [core and app design](mxlot-core/design.md) and [PostgreSQL ERD](mxlot-core/erd.md) for the first milestone.
 
@@ -36,7 +36,7 @@ skills/<skill-id>/SKILL.md           # reusable guidance selected by role
 packages/mxlot_core/src/mxlot_core/contracts/handoffs/*.schema.json
 packages/mxlot_core/src/mxlot_core/fixtures/
 apps/mxlot_cli/examples/request.json
-workspace/                         # guidance, data, and per-run handoffs
+workspace/                         # shared data and per-run artifacts
 ```
 
 Each role's YAML file points to its Markdown instructions using a path relative to the repository root.
@@ -69,6 +69,23 @@ Change the Research profile or its route to switch only that role. Once a Claude
 
 The runner resolves the role, profile, and task contract before launch. The adapter validates only its own profile settings and translates them to SDK options. Keep shared settings such as deadlines and file scopes in mxlot's role or task config. Do not try to make every SDK option portable. Reject unknown or unavailable profiles and adapters that cannot enforce the requested scope. Pin the resolved config revisions and model for each attempt. Keep personal SDK defaults and machine-specific paths out of committed profiles, and never put credentials in profiles or handoffs.
 
+## Workspace storage layout
+
+The workspace defaults to `workspace/` under the project root. Set `MXLOT_WORKSPACE` or pass `--workspace` to use another root.
+
+```text
+<workspace-root>/
+├── shared/data/chart-history/<interval>/<series-key>/<sha256>.parquet
+└── <run-id>/
+    ├── inputs/<sha256>.json                    # pinned requests and guidance
+    ├── staging/<attempt-id>/candles.parquet    # temporary Data export
+    └── results/<attempt-id>/<sha256>.json      # result for the run
+```
+
+The runner partitions Parquet exports by interval and series. The series key isolates the exact provider symbol and feed identity. When a compatible export has enough rows, the runner requests the recent tail and uses timestamp overlap to reuse older candles. If the windows do not join, it widens the fetch up to the requested count. Each run keeps its own JSON result and coverage metadata. Sharing a file does not give an agent access beyond its tool and file scope.
+
+For a successful Data run, `mxlot status <run-id>` returns `result_ref`, the path to the result JSON. Inside that JSON, `parquet.ref` points to the data file and `parquet.digest` records its SHA-256. Resolve both references against the workspace root. Older results still resolve at their original paths, but unpartitioned exports do not seed incremental fetches. Do not derive a Parquet path from the run ID.
+
 ## How agents communicate across harnesses
 
 The [v1 sequence diagram](mxlot-core/design.md#how-agents-communicate) shows when the runner queues each child and starts the Portfolio continuation.
@@ -86,6 +103,12 @@ Give each attempt only its allowed tools and files. Restrict writes to the attem
 ### Select skills and plugins per agent
 
 Select logical skill and plugin IDs in `config/agents/<role>.yaml`. The runner loads only the selected skill files and makes their instructions and needed references available to the attempt. Keep portable skills as guidance. Give code execution and service access through explicitly allowed tools, not through skill text or scripts loaded as a side effect.
+
+The [Data role](../config/agents/data.yaml) mounts the [reference symbol skill](../skills/tradingview-symbol/SKILL.md), the [chart history skill](../skills/tradingview-chart-history/SKILL.md), and the [workspace output skill](../skills/data-workspace-output/SKILL.md). Choose the symbol before submitting the request. `mxlot submit data --input request.json` queues a standalone Data request on the existing worker. For example, `request.json` can contain `{"symbol":"CAPITALCOM:XAGUSD","interval":"60","count":100}`.
+
+The [ML role](../config/agents/ml.yaml) also mounts the reference symbol skill so both roles use the same analytics reference. If a commodity has no reference and the request needs one, stop and ask for the exact `PROVIDER:SYMBOL` before requesting data. The current ML workflow still returns the pinned forecast fixture. The skill does not grant live data access.
+
+The fetch script uses its built-in TradingView WebSocket endpoint and Origin. Set `MXLOT_CHART_ORIGIN` only to override the built-in Origin. The worker exposes `fetch_chart_history` only to the Data attempt and binds it to the submitted symbol, interval and count. A successful result references a raw Parquet export. The file can include a forming candle; it is not a validated ML snapshot.
 
 For a plugin, prefer a shared tool bundle exposed through a runner-owned endpoint or MCP server. If a capability needs a native plugin, put separate, pinned Codex and Claude bindings in its manifest. The adapter activates only the matching binding in the role's isolated environment. For example, the [Claude Python SDK](https://code.claude.com/docs/en/agent-sdk/python) supports loading a plugin from a local path. Do not assume a Codex plugin package can be loaded directly by Claude. Reject the profile if a required capability is unavailable. A plugin cannot grant tools outside the role's scope.
 

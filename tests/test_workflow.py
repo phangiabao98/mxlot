@@ -84,6 +84,7 @@ class FixtureAdapter:
 def demo(tmp_path):
     project = tmp_path / "project"
     shutil.copytree(PROJECT / "config", project / "config")
+    shutil.copytree(PROJECT / "skills", project / "skills")
     workspace = Workspace(project, tmp_path / "workspace")
     request = PortfolioInput.parse(
         json.loads(EXAMPLE_REQUEST.read_text(encoding="utf-8"))
@@ -117,6 +118,8 @@ async def test_portfolio_resumes_from_pinned_inputs(store, database_url, demo):
         await restarted_store.close()
     assert done["status"] == "succeeded"
     assert len(adapter.attempts) == 3
+    (forecast,) = [attempt for attempt in adapter.attempts if attempt.role == "ml"]
+    assert "name: tradingview-symbol\n" in forecast.guidance
     assert (
         len(
             {

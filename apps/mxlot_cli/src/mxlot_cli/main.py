@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from mxlot_core.adapters.codex import CodexAdapter
+from mxlot_core.chart_history import ChartRequest
 from mxlot_core.store import Store
 from mxlot_core.workflow import Workflow
 from mxlot_core.workspace import PortfolioInput, Workspace, object_json
@@ -25,8 +26,8 @@ def parser() -> argparse.ArgumentParser:
     )
     root.add_argument("--database-url", default=os.environ.get("MXLOT_DATABASE_URL"))
     commands = root.add_subparsers(dest="command", required=True)
-    submit = commands.add_parser("submit", help="Enqueue a Portfolio run.")
-    submit.add_argument("role", choices=["portfolio"])
+    submit = commands.add_parser("submit", help="Enqueue a Portfolio or Data run.")
+    submit.add_argument("role", choices=["portfolio", "data"])
     submit.add_argument("--input", required=True, type=Path)
     worker = commands.add_parser("worker", help="Process ready requests.")
     worker.add_argument(
@@ -41,11 +42,14 @@ def parser() -> argparse.ArgumentParser:
 
 
 async def dispatch(args: argparse.Namespace) -> int:
-    request = (
-        PortfolioInput.parse(await asyncio.to_thread(object_json, args.input))
-        if args.command == "submit"
-        else None
-    )
+    request = None
+    if args.command == "submit":
+        payload = await asyncio.to_thread(object_json, args.input)
+        request = (
+            ChartRequest.parse(payload)
+            if args.role == "data"
+            else PortfolioInput.parse(payload)
+        )
     store = Store(args.database_url)
     workspace = Workspace(
         args.project_root, args.workspace or args.project_root / "workspace"
@@ -57,7 +61,12 @@ async def dispatch(args: argparse.Namespace) -> int:
     try:
         await store.migrate()
         if args.command == "submit":
-            result = {"run_id": await workflow.submit(request)}
+            run_id = (
+                await workflow.submit_data(request)
+                if isinstance(request, ChartRequest)
+                else await workflow.submit(request)
+            )
+            result = {"run_id": run_id}
         elif args.command == "worker":
             await workflow.worker(once=args.once)
             return 0
