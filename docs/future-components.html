@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>mxlot future components</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font-family: system-ui, sans-serif;
+      color: #172c30;
+      background: #f4f6f3;
+      --muted: #4d6366;
+      --line: #cbd7d3;
+      --runtime: #e7f2ee;
+      --runtime-ink: #155c4c;
+      --hosted: #eef0fa;
+      --hosted-ink: #424c86;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    main { max-width: 1320px; margin: auto; padding: 30px 28px; }
+    header { display: flex; justify-content: space-between; align-items: end; gap: 16px; margin-bottom: 24px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(2rem, 5vw, 3rem); line-height: 1.05; letter-spacing: -.055em; }
+    h2 { font-size: 1.24rem; }
+    h3 { font-size: .98rem; }
+    p { color: var(--muted); line-height: 1.45; }
+    header p { font-size: .9rem; margin-top: 7px; }
+    a { color: var(--runtime-ink); font-size: .88rem; text-underline-offset: 3px; white-space: nowrap; }
+    code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; }
+    .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; }
+    .box { border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; background: #fff; }
+    .box p { font-size: .86rem; margin-top: 6px; }
+    .actor { background: #edf2ef; }
+    .connector { padding: 6px 8px; color: var(--muted); font-size: .79rem; font-weight: 650; text-align: center; }
+    .connector .arrow { display: block; font-size: 1.05rem; line-height: 1.2; }
+    .interface, .core { background: var(--runtime); border-color: #accbc0; }
+    .interface h2, .core h2 { color: var(--runtime-ink); }
+    .hosted { background: var(--hosted); border-color: #bec5e0; }
+    .hosted h2, .hosted h3 { color: var(--hosted-ink); }
+    .auth { border-top: 1px solid #bec5e0; padding-top: 9px; margin-top: 12px; }
+    .core, .to-state, .state { grid-column: 1 / 3; }
+    .bridge { margin: 14px 0 0; padding: 11px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: .85rem; }
+    .bridge strong { color: #172c30; }
+    @media (max-width: 680px) {
+      main { padding: 22px 16px; }
+      header { align-items: start; flex-direction: column; }
+      .grid { display: flex; flex-direction: column; }
+      .terminal { order: 0; }
+      .to-cli { order: 1; }
+      .cli { order: 2; }
+      .cli-core { order: 3; }
+      .mcp-host { order: 4; margin-top: 12px; }
+      .to-mcp { order: 5; }
+      .mcp { order: 6; }
+      .mcp-core { order: 7; }
+      .core { order: 8; }
+      .to-state { order: 9; }
+      .state { order: 10; }
+      .account-client { order: 11; margin-top: 12px; }
+      .to-server { order: 12; }
+      .server { order: 13; }
+      .to-secrets { order: 14; }
+      .secrets { order: 15; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <div>
+        <h1>mxlot future components</h1>
+        <p>CLI and MCP clients use one workflow. A separate HTTP API manages hosted accounts.</p>
+      </div>
+      <a href="architecture.html">System architecture</a>
+    </header>
+
+    <div class="grid">
+      <div class="box actor terminal"><h3>Local operator</h3><p>Terminal</p></div>
+      <div class="box actor mcp-host"><h3>MCP host</h3><p>ChatGPT or Claude</p></div>
+      <div class="box actor account-client"><h3>Account client</h3><p>User or authorized admin</p></div>
+
+      <p class="connector to-cli"><span class="arrow" aria-hidden="true">↓</span>Commands</p>
+      <p class="connector to-mcp"><span class="arrow" aria-hidden="true">↓</span>MCP over HTTPS + OAuth access token</p>
+      <p class="connector to-server"><span class="arrow" aria-hidden="true">↓</span>Authenticated HTTP API over HTTPS</p>
+
+      <section class="box interface cli">
+        <h2><code>mxlot_cli</code></h2>
+        <p>Submit runs, inspect results, and start the local worker.</p>
+      </section>
+      <section class="box hosted mcp">
+        <h2><code>mxlot_mcp</code></h2>
+        <p>Validate the access token and scope each run request to its owner.</p>
+        <div class="auth">
+          <h3>External OAuth authorization server</h3>
+          <p>Handles sign-in and issues access tokens scoped to the MCP server.</p>
+        </div>
+      </section>
+      <section class="box hosted server">
+        <h2><code>mxlot_server</code></h2>
+        <p>Manage configuration and provision or revoke provider credentials per user.</p>
+        <p>Report usage by user and run.</p>
+      </section>
+
+      <p class="connector cli-core"><span class="arrow" aria-hidden="true">↓</span>Import core</p>
+      <p class="connector mcp-core"><span class="arrow" aria-hidden="true">↓</span>Import core with caller identity</p>
+      <p class="connector to-secrets"><span class="arrow" aria-hidden="true">↓</span>Private storage</p>
+
+      <section class="box core">
+        <h2><code>mxlot_core</code></h2>
+        <p>Shared Python library and worker. Owns workflow, agent adapters, and accepted results.</p>
+      </section>
+      <section class="box hosted secrets">
+        <h3>Hosted account state</h3>
+        <p>Per-user configuration, secret storage, and usage records.</p>
+      </section>
+
+      <p class="connector to-state"><span class="arrow" aria-hidden="true">↓</span>One queue and evidence path</p>
+      <section class="box state">
+        <h3>PostgreSQL and workspace</h3>
+        <p>Run state, result references, and evidence. No provider secrets in run artifacts.</p>
+      </section>
+    </div>
+
+    <p class="bridge"><strong>Hosted worker ↔ HTTP API.</strong> Resolve the run owner's credential reference before a provider call. Record usage against the owner and run.</p>
+  </main>
+</body>
+</html>

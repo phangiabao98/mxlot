@@ -1,26 +1,28 @@
 # Agent runtime
 
-[![Agent runtime diagram: mxlot_runner, harness adapters, shared state, and execution boundary](agent-runtime.png)](agent-runtime.html)
+[![Agent runtime diagram: mxlot_core, harness adapters, shared state, and execution boundary](agent-runtime.png)](agent-runtime.html)
 
-[Open the standalone HTML diagram](agent-runtime.html) or return to the [system architecture](how-it-works.md).
+[Open the standalone HTML diagram](agent-runtime.html) or return to the [system architecture](architecture.md).
 
 **Status.** The runtime design and configuration format are decided. Implementation has not started.
 
+See the [core and app design](mxlot-core/design.md) and [PostgreSQL ERD](mxlot-core/erd.md) for the proposed first milestone.
+
 ## Keep the workflow independent of the harness
 
-**One Python runner, one adapter port.** `mxlot_runner` owns agent roles, task routing, permissions, and durable state. A harness owns its agent loop and native session. Use the [Codex Python SDK](https://learn.chatgpt.com/docs/codex-sdk#python-library) (`openai-codex`) first for all four roles. Add the [Claude Agent SDK for Python](https://code.claude.com/docs/en/agent-sdk/python) through a second adapter. Do not build a separate orchestrator or queue per harness.
+**One Python core, one adapter port.** `mxlot_core` owns agent roles, task routing, permissions, and durable state. A harness owns its agent loop and native session. Use the [Codex Python SDK](https://learn.chatgpt.com/docs/codex-sdk#python-library) (`openai-codex`) first. Add the [Claude Agent SDK for Python](https://code.claude.com/docs/en/agent-sdk/python) through a second adapter. Do not build a separate orchestrator or queue per app or harness.
 
 | Boundary | Contract |
 | --- | --- |
-| Task in | Run, attempt, and request IDs; role and task type; pinned input and guidance references; tool and workspace scope; deadline; output schema version. |
-| Result out | Validated output or a failure reason. Record operational events such as tool calls, artifact references, and timing, plus the resolved harness, adapter version, model, and opaque session ID. |
+| Task in | Run, attempt, and request IDs; role and task type; pinned input and guidance references; tool and workspace scope; and deadline. |
+| Result out | Validated output or a failure reason. Record tool calls, artifact references, and timing. Keep the harness, model, native session ID, and trace reference on the [attempt record](mxlot-core/erd.md#trace-a-run-to-its-harness-sessions) when available. |
 | Publish | The runner, not the adapter, stages immutable workspace files and registers the result only if the attempt is still active. Downstream roles consume registered results, so a late response cannot replace an accepted result. |
 
 Use Codex thread and event APIs inside the Codex adapter. Use SDK session and message APIs inside the Claude adapter. Translate only the features mxlot needs. Treat native session resume as optional and local to that harness. A retry starts from pinned task inputs by default. Change harnesses explicitly, with a fresh session and a separate attempt record. Do not silently fall back.
 
 ## Configuration layout
 
-Keep settings in the repository, tasks in the workspace, and secrets in the deployment environment. The Python runner's entry point is `src/mxlot_runner/main.py` within `apps/mxlot_runner/`.
+Keep settings in the repository, tasks in the workspace, and secrets in the deployment environment. Put the shared runtime in `packages/mxlot_core/`. The CLI entry point in `apps/mxlot_cli/src/mxlot_cli/main.py` imports the core runtime. A future `apps/mxlot_mcp/` server will import the same runtime.
 
 ```text
 config/
@@ -31,7 +33,7 @@ config/
   harnesses/claude.yaml             # future: Claude model and adapter-specific settings
 agents/<role>/instructions.md       # portable role instructions
 skills/<skill-id>/SKILL.md           # reusable guidance selected by role
-contracts/handoffs/*.schema.json    # versioned request and result shapes
+contracts/handoffs/*.schema.json    # internal request and result shapes
 workspace/                         # guidance, data, and per-run handoffs
 ```
 
@@ -64,9 +66,11 @@ The runner resolves the role, profile, and task contract before launch. The adap
 
 ## How agents communicate across harnesses
 
-Users reach Portfolio through `mxlot_runner`. When it starts the Portfolio session, the runner binds `request_forecast` and `request_research`. These tools submit a task to the runner, not a message to another agent's session. The runner starts the target role in a separate session using that role's configured harness.
+The [v1 sequence diagram](mxlot-core/design.md#how-agents-communicate) shows when the runner queues each child and starts the Portfolio continuation.
 
-For example, Portfolio on Codex calls `request_research`. The runner validates the request, queues it in PostgreSQL, and runs Research in a separate session, on Claude if configured. The runner registers the result under the same request ID and passes it back to Portfolio as task input. If the original Portfolio session is unavailable, a fresh one continues from the stored inputs and evidence.
+Users reach Portfolio through `mxlot_cli` in v1. When `mxlot_core` starts the Portfolio session, it binds `request_forecast` and `request_research`. These tools submit a task to core, not a message to another agent's session. Core starts the target role in a separate session using that role's configured harness.
+
+For example, Portfolio on Codex calls `request_research`. The runner validates the request, queues it in PostgreSQL, and runs Research in a separate session. Research can use Claude once that adapter is available and configured. The runner registers the result under the same request ID. In v1 a fresh Portfolio session continues from stored inputs and accepted evidence.
 
 Use the same pattern for forecasts and dataset requests. Folder files carry content and evidence. PostgreSQL tracks dispatch, dependencies, and accepted results. No agent needs to know what harness ran a consultation.
 
