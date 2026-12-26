@@ -2,3 +2,6 @@ profiles:
   default:
     model: gpt-6.2-sol
     scope: tool_only
+  ml-inference:
+    model: gpt-6.2-sol
+    scope: full_access

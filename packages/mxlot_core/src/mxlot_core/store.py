@@ -499,7 +499,9 @@ class Store:
                 await self._settle(conn, request, "failed", reason)
             return True
 
-    async def publish(self, claim: Claim, result_file: Artifact) -> bool:
+    async def publish(
+        self, claim: Claim, result_file: Artifact, *, feedback: Artifact | None = None
+    ) -> bool:
         async with self.engine.begin() as conn:
             request = await self._active_request(conn, claim)
             if request is None or request["phase"] == "dispatch":
@@ -507,8 +509,9 @@ class Store:
             accepted = await query(
                 conn,
                 """
-                INSERT INTO task_results (request_id, attempt_id, result_ref, result_digest)
-                SELECT r.request_id, a.attempt_id, :ref, :digest
+                INSERT INTO task_results
+                    (request_id, attempt_id, result_ref, result_digest, feedback_ref, feedback_digest)
+                SELECT r.request_id, a.attempt_id, :ref, :digest, :feedback_ref, :feedback_digest
                 FROM task_requests r JOIN task_attempts a USING (request_id)
                 WHERE a.attempt_id = :attempt AND a.lease_expires_at > clock_timestamp()
                     AND r.deadline_at > clock_timestamp()
@@ -517,12 +520,29 @@ class Store:
                 attempt=claim.attempt_id,
                 ref=result_file.ref,
                 digest=result_file.digest,
+                feedback_ref=feedback.ref if feedback else None,
+                feedback_digest=feedback.digest if feedback else None,
             )
             if accepted.rowcount != 1:
                 return False
             await self._finish_attempt(conn, claim.attempt_id, "succeeded")
             await self._settle(conn, request, "succeeded")
             return True
+
+    async def recent_feedback(self, role: str):
+        async with self.engine.connect() as conn:
+            result = await query(
+                conn,
+                """
+                SELECT r.run_id, r.task_type, s.feedback_ref, s.feedback_digest
+                FROM task_results s JOIN task_requests r USING (request_id)
+                WHERE r.role = :role AND s.feedback_ref IS NOT NULL
+                ORDER BY s.accepted_at DESC, s.request_id
+                LIMIT 5
+                """,
+                role=role,
+            )
+            return result.mappings().all()
 
     async def cancel(self, run_id: UUID) -> bool:
         async with self.engine.begin() as conn:
@@ -582,7 +602,7 @@ class Store:
                         conn,
                         """
                 SELECT r.request_id, r.parent_request_id, r.slot, r.role, r.task_type, r.phase,
-                    r.status, r.failure_code, s.result_ref
+                    r.status, r.failure_code, s.result_ref, s.feedback_ref
                 FROM task_requests r LEFT JOIN task_results s USING (request_id)
                 WHERE r.run_id = :run ORDER BY r.created_at, r.request_id
             """,

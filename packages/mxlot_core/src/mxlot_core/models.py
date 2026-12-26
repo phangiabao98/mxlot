@@ -55,6 +55,7 @@ class Attempt:
     guidance: str
     schema: Payload | None
     staging: Path
+    working_directory: Path | None = None
 
 
 @dataclass(frozen=True)

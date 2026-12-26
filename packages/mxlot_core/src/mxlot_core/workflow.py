@@ -6,6 +6,7 @@ from uuid import UUID, uuid4
 from jsonschema import ValidationError
 
 from .chart_history import DATA_RESULT, ChartRequest, fetch_parquet
+from .feedback import AttemptFeedback
 from .models import (
     Adapter,
     Artifact,
@@ -105,14 +106,16 @@ class Workflow:
             await self.store.record(claim, event_type, details)
 
         await report("attempt_started", {"phase": claim.phase})
+        feedback = AttemptFeedback(claim, self.store, self.workspace)
         try:
             if claim.role == "data":
-                await self._collect_chart_history(claim, report)
+                await self._collect_chart_history(claim, report, feedback)
                 return
             try:
                 attempt, tools = await self._prepare(claim, report)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 raise AttemptFailure("pinned_input_unavailable") from exc
+            tools.update(feedback.tools())
             result = await self.adapter.run(attempt, tools, report)
             if claim.phase == "dispatch":
                 parked = await self.store.park(claim)
@@ -128,7 +131,7 @@ class Workflow:
                 raise AttemptFailure("invalid_output") from exc
             except OSError as exc:
                 raise AttemptFailure("workspace_unavailable", retryable=True) from exc
-            if await self.store.publish(claim, sealed):
+            if await self.store.publish(claim, sealed, feedback=feedback.draft):
                 await report("result_accepted", {"result_ref": sealed.ref})
         except AttemptFailure as exc:
             await self.store.fail(claim, exc.code, retryable=exc.retryable)
@@ -136,12 +139,15 @@ class Workflow:
                 "attempt_failure", {"code": exc.code, "retryable": exc.retryable}
             )
 
-    async def _collect_chart_history(self, claim: Claim, report):
+    async def _collect_chart_history(
+        self, claim: Claim, report, feedback: AttemptFeedback
+    ):
         try:
             request = ChartRequest.parse(await self.workspace.read(claim.input_file))
             guidance = await self.workspace.read(
                 Artifact(**claim.pinned_config["guidance"])
             )
+            tools = self._knowledge_tools(claim)
             script = (
                 self.workspace.project
                 / "skills/tradingview-chart-history/scripts/fetch_candles.py"
@@ -174,13 +180,12 @@ class Workflow:
                 export = await fetch_parquet(script, request, target, shared)
             return export.metadata
 
-        tools = {
-            "fetch_chart_history": ToolBinding(
-                "Fetch the pinned chart history request and stage a raw Parquet file.",
-                {"type": "object", "additionalProperties": False},
-                collect,
-            )
-        }
+        tools["fetch_chart_history"] = ToolBinding(
+            "Fetch the pinned chart history request and stage a raw Parquet file.",
+            {"type": "object", "additionalProperties": False},
+            collect,
+        )
+        tools.update(feedback.tools())
         response = await self.adapter.run(attempt, tools, report)
         try:
             validate(DATA_RESULT, response)
@@ -197,17 +202,17 @@ class Workflow:
             )
         except OSError as exc:
             raise AttemptFailure("workspace_unavailable", retryable=True) from exc
-        if await self.store.publish(claim, sealed):
+        if await self.store.publish(claim, sealed, feedback=feedback.draft):
             await report("result_accepted", {"result_ref": sealed.ref})
 
-    async def _prepare(self, claim, report):
+    async def _prepare(self, claim: Claim, report):
         config = claim.pinned_config
         request = await self.workspace.read(claim.input_file)
         guidance = await self.workspace.read(Artifact(**config["guidance"]))
         schemas = await self.workspace.read(Artifact(**config["schemas"]))
         snapshot_file = Artifact(**config["snapshot"])
         snapshot = await self.workspace.read(snapshot_file)
-        tools = {}
+        tools = self._knowledge_tools(claim)
         schema = None
         payload = {"request": request}
         if claim.phase == "dispatch":
@@ -216,12 +221,14 @@ class Workflow:
                 snapshot=snapshot,
                 receipts={r["slot"]: str(r["request_id"]) for r in children},
             )
-            tools = {
-                f"request_{slot}": self._consultation_tool(
-                    claim, slot, schemas, request, snapshot, report
-                )
-                for slot in TOOL_DESCRIPTIONS
-            }
+            tools.update(
+                {
+                    f"request_{slot}": self._consultation_tool(
+                        claim, slot, schemas, request, snapshot, report
+                    )
+                    for slot in TOOL_DESCRIPTIONS
+                }
+            )
         else:
             schema = schemas[f"{claim.task_type}_result"]
             if claim.phase == "synthesis":
@@ -268,7 +275,55 @@ class Workflow:
             guidance[claim.role],
             schema,
             staging,
+            working_directory=self.workspace.project if claim.role == "ml" else None,
         ), tools
+
+    def _knowledge_tools(self, claim: Claim) -> dict[str, ToolBinding]:
+        bundle_ids = claim.profile.get("knowledge", [])
+        if not bundle_ids:
+            return {}
+        bundles = {name: claim.pinned_config["knowledge"][name] for name in bundle_ids}
+        descriptions = "\n".join(
+            f"- {name}: {bundle['description']}" for name, bundle in bundles.items()
+        )
+        schema = {
+            "type": "object",
+            "properties": {
+                "bundle": {"type": "string", "enum": bundle_ids},
+                "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Relative file path. Omit to read the entrypoint.",
+                },
+            },
+            "required": ["bundle"],
+            "additionalProperties": False,
+        }
+
+        async def read_knowledge(args: Payload) -> Payload:
+            try:
+                validate(schema, args)
+            except ValidationError:
+                return {"error": "invalid_payload"}
+            name = args["bundle"]
+            bundle = bundles[name]
+            path = args.get("path", bundle["entrypoint"])
+            try:
+                documents = await self.workspace.read(Artifact(**bundle["snapshot"]))
+            except (OSError, ValueError) as exc:
+                raise AttemptFailure("pinned_input_unavailable") from exc
+            if path not in documents:
+                return {"error": "file_not_found"}
+            return {"bundle": name, "path": path, "content": documents[path]}
+
+        return {
+            "read_knowledge": ToolBinding(
+                "Read a document from a pinned knowledge bundle when relevant.\n"
+                f"Available bundles:\n{descriptions}",
+                schema,
+                read_knowledge,
+            )
+        }
 
     def _consultation_tool(self, claim, slot, schemas, request, snapshot, report):
         async def call(args):

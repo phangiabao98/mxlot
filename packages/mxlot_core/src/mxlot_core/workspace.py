@@ -9,6 +9,7 @@ from importlib.resources import files
 from importlib.resources.abc import Traversable
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TypedDict
 from uuid import UUID
 
 import yaml
@@ -31,6 +32,13 @@ SCHEMAS = (
 )
 FORMATS = FormatChecker()
 SNAPSHOT_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}")
+RESOURCE_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+class _KnowledgeBundle(TypedDict):
+    description: str
+    entrypoint: str
+    files: dict[str, str]
 
 
 def validate(schema: Payload, value) -> None:
@@ -111,6 +119,12 @@ class Workspace:
         folder = self.root / str(run_id) / "results" / str(attempt_id)
         return await asyncio.to_thread(self._write, folder, value)
 
+    async def write_feedback(
+        self, run_id: UUID, attempt_id: UUID, note: str
+    ) -> Artifact:
+        folder = self.root / str(run_id) / "feedback" / str(attempt_id)
+        return await asyncio.to_thread(self._write, folder, note)
+
     async def seal_parquet(self, source: Path, folder: Path) -> Artifact:
         def seal() -> Artifact:
             with source.open("rb") as file:
@@ -156,15 +170,85 @@ class Workspace:
             raise TypeError(f"Expected a YAML mapping in {path}.")
         return value
 
+    def _knowledge_bundle(self, bundle_id: str, config) -> _KnowledgeBundle:
+        if (
+            not isinstance(config, dict)
+            or set(config) != {"description", "path", "entrypoint"}
+            or any(
+                not isinstance(value, str) or not value.strip()
+                for value in config.values()
+            )
+        ):
+            raise ValueError(
+                f"Invalid knowledge bundle {bundle_id!r}: expected description, path, and entrypoint."
+            )
+        relative = Path(config["path"])
+        if relative.anchor or not relative.parts or ".." in relative.parts:
+            raise ValueError(
+                f"Knowledge bundle {bundle_id!r} requires a project-relative path."
+            )
+        folder = self._project_path(config["path"])
+        if folder == self.project or not folder.is_dir():
+            raise ValueError(
+                f"Invalid knowledge directory for {bundle_id!r}: {relative}."
+            )
+
+        def raise_walk_error(error: OSError) -> None:
+            raise error
+
+        documents = {}
+        for directory, subdirectories, filenames in folder.walk(
+            on_error=raise_walk_error
+        ):
+            for name in (*subdirectories, *filenames):
+                path = directory / name
+                if path.is_symlink() or path.is_junction():
+                    raise ValueError(
+                        f"Knowledge bundle {bundle_id!r} contains a link: {path}."
+                    )
+            for name in filenames:
+                path = directory / name
+                if not path.is_file():
+                    raise ValueError(
+                        f"Knowledge bundle {bundle_id!r} contains a non-file: {path}."
+                    )
+                documents[path.relative_to(folder).as_posix()] = path.read_text(
+                    encoding="utf-8"
+                )
+        entrypoint = config["entrypoint"]
+        if entrypoint not in documents:
+            raise ValueError(
+                f"Knowledge bundle {bundle_id!r} is missing entrypoint {entrypoint!r}."
+            )
+        return {
+            "description": config["description"],
+            "entrypoint": entrypoint,
+            "files": documents,
+        }
+
+    def _pin_knowledge(
+        self, folder: Path, bundles: dict[str, _KnowledgeBundle]
+    ) -> Payload:
+        return {
+            name: {
+                "description": bundle["description"],
+                "entrypoint": bundle["entrypoint"],
+                "snapshot": asdict(self._write(folder, bundle["files"])),
+            }
+            for name, bundle in bundles.items()
+        }
+
     def _profiles(
         self, runtime: Payload, selected: tuple[str, ...] = ROLES
-    ) -> tuple[Payload, Payload, dict[str, list[str]]]:
+    ) -> tuple[Payload, Payload, dict[str, list[str]], dict[str, _KnowledgeBundle]]:
         if not isinstance(runtime["routes"], dict):
             raise TypeError("routes must map roles to Codex profiles.")
         profiles = self._config("config/harnesses/codex.yaml")["profiles"]
         roles = {}
         guidance = {}
         mounted = {}
+        catalog: Payload = {}
+        bundles: dict[str, _KnowledgeBundle] = {}
         for role in selected:
             route = runtime["routes"].get(role)
             harness, _, profile_name = (
@@ -175,26 +259,49 @@ class Workspace:
                 harness != "codex"
                 or not isinstance(profile, dict)
                 or set(profile) != {"model", "scope"}
-                or profile["scope"] != "tool_only"
+                or (
+                    profile["scope"] != "tool_only"
+                    and not (role == "ml" and profile["scope"] == "full_access")
+                )
                 or not isinstance(profile["model"], str)
                 or not profile["model"].strip()
             ):
                 raise ValueError(f"Unsupported Codex permission profile for {role}.")
             role_config = self._config(f"config/agents/{role}.yaml")
             skills = role_config.get("skills", [])
+            knowledge = role_config.get("knowledge", [])
+            feedback = role_config.get("feedback", False)
             if (
-                set(role_config) - {"instructions", "skills"}
+                set(role_config) - {"instructions", "skills", "knowledge", "feedback"}
                 or not isinstance(role_config.get("instructions"), str)
-                or not isinstance(skills, list)
+                or not isinstance(feedback, bool)
                 or any(
-                    not isinstance(skill, str)
-                    or not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", skill)
-                    for skill in skills
+                    not isinstance(ids, list)
+                    or any(
+                        not isinstance(name, str) or not RESOURCE_ID.fullmatch(name)
+                        for name in ids
+                    )
+                    or len(set(ids)) != len(ids)
+                    for ids in (skills, knowledge)
                 )
-                or len(set(skills)) != len(skills)
             ):
                 raise ValueError(f"Unsupported agent configuration for {role}.")
-            roles[role] = dict(profile, harness=harness, name=profile_name)
+            if knowledge and not catalog:
+                catalog = self._config("config/knowledge.yaml")
+            for name in knowledge:
+                if name not in bundles:
+                    if name not in catalog:
+                        raise ValueError(
+                            f"Unknown knowledge bundle {name!r} for {role}."
+                        )
+                    bundles[name] = self._knowledge_bundle(name, catalog[name])
+            roles[role] = dict(
+                profile,
+                harness=harness,
+                name=profile_name,
+                knowledge=knowledge,
+                feedback=feedback,
+            )
             instructions = self._project_path(role_config["instructions"]).read_text(
                 encoding="utf-8"
             )
@@ -210,14 +317,14 @@ class Workspace:
                 ]
             )
             mounted[role] = skills
-        return roles, guidance, mounted
+        return roles, guidance, mounted, bundles
 
     def pin_data(
         self, run_id: UUID, request: Payload
     ) -> tuple[Payload, Artifact, float]:
         try:
             runtime = self._config("config/runtime.yaml")
-            roles, guidance, skills = self._profiles(runtime, ("data",))
+            roles, guidance, skills, bundles = self._profiles(runtime, ("data",))
             deadline, lease, attempts = self._runtime_limits(runtime)
         except (KeyError, TypeError, OSError, yaml.YAMLError) as exc:
             raise ValueError(f"Could not pin Data run: {exc}") from exc
@@ -231,6 +338,7 @@ class Workspace:
             "lease_seconds": lease,
             "max_attempts": attempts,
             "guidance": asdict(self._write(folder, guidance)),
+            "knowledge": self._pin_knowledge(folder, bundles),
         }
         return pinned, self._write(folder, request), deadline
 
@@ -256,7 +364,7 @@ class Workspace:
     ) -> tuple[Payload, Artifact, float]:
         try:
             runtime = self._config("config/runtime.yaml")
-            roles, guidance, _ = self._profiles(runtime)
+            roles, guidance, _, bundles = self._profiles(runtime)
             deadline, lease, attempts = self._runtime_limits(runtime)
             runtime.setdefault(
                 "consultation_deadline_seconds", runtime["deadline_seconds"]
@@ -327,6 +435,7 @@ class Workspace:
             "consultation_deadline_seconds": runtime["consultation_deadline_seconds"],
             "max_attempts": attempts,
             "guidance": asdict(self._write(directory, guidance)),
+            "knowledge": self._pin_knowledge(directory, bundles),
             "schemas": asdict(self._write(directory, schemas)),
             "snapshot": asdict(self._write(directory, snapshot)),
             "fixtures": asdict(

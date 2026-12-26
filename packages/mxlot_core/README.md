@@ -6,7 +6,7 @@ Use `Workflow.submit` with a typed `PortfolioInput` to enqueue work. Await `Work
 
 On Windows, run core on an asyncio selector event loop, which Psycopg requires. The CLI selects the loop automatically.
 
-`Store` owns leases, dependencies, and accepted result references. `Workspace` pins inputs and verifies file digests. The Codex adapter uses separate, tool-only sessions. Only Portfolio dispatch receives consultation tools. This version does not execute orders.
+`Store` owns leases, dependencies, and accepted result references. `Workspace` pins inputs and verifies file digests. Codex uses a separate session for each attempt. ML has full host access for local inference; Portfolio, Market Research, and Data stay tool-only. Only Portfolio dispatch receives consultation tools. This version does not execute orders.
 
 See the [CLI quickstart](../../apps/mxlot_cli/README.md) to run the demo and integration tests.
 
