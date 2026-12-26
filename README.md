@@ -25,6 +25,18 @@ mxlot follows **spec-driven design**: define the expected behavior, interfaces, 
 
 We use [pstack for Codex](https://github.com/HustleCoding/pstack-codex) for development workflows such as planning, review, and verification. It is a contributor tool, not an mxlot runtime dependency.
 
+### Local Git worktrees
+
+Use the current local checkout by default. Create a new worktree only when the user explicitly requests one.
+
+Create requested worktrees under the main checkout's `.mxlot/` directory. From the main checkout, replace `my-task` with a new task name:
+
+```sh
+git worktree add -b agents/my-task .mxlot/my-task HEAD
+```
+
+If your editor creates worktrees in a sibling `mxlot.worktrees/` directory, create the worktree with Git first and open the existing folder in the editor. Repository documentation does not change the editor's automatic worktree path.
+
 ## License
 
 [Apache License 2.0](LICENSE).
